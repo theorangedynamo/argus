@@ -1,0 +1,28 @@
+# ARGUS development stack: same image, port 8198, separate ../data-dev and debug logging.
+# Run from the repo root: docker compose -f docker/docker-compose.dev.yml up -d --build
+# Keep it away from the production data folder.
+name: argus-dev
+
+services:
+  argus-dev:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: argus-dev
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      HOME: /data
+      TZ: UTC
+      PORT: "8099"
+      ARGUS_DEBUG: "1"      # verbose logs + full tracebacks from API errors
+      PULL_INTERVAL: "60"
+    volumes:
+      - ../data-dev:/data
+      - ../ssh:/ssh:ro
+    ports:
+      - "8198:8099"
+    mem_limit: 192m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }

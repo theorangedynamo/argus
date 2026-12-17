@@ -1,0 +1,30 @@
+# ARGUS — firewall analytics for ASUS routers (Skynet block history)
+# Example stack: builds the image, mounts a local SSH key read-only and
+# publishes the dashboard on port 8099. No auth; keep it LAN / tailnet only.
+# Run from the repo root: docker compose -f docker/docker-compose.yml up -d --build
+# Adjust the key mount (../ssh:/ssh:ro) and the port binding to your host.
+name: argus
+
+services:
+  argus:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: argus
+    restart: unless-stopped
+    user: "1000:1000"
+    environment:
+      HOME: /data
+      TZ: UTC
+      PORT: "8099"
+      PULL_INTERVAL: "30"
+      RETENTION_DAYS: "365"   # default 1 year; editable in Setup (1-3650 days)
+    volumes:
+      - ../data:/data
+      - ../ssh:/ssh:ro
+    ports:
+      - "8099:8099"
+    mem_limit: 192m
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }

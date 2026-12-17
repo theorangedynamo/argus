@@ -1,0 +1,8 @@
+data/
+data-dev/
+ssh/
+.env
+.env.*
+.wrangler/
+__pycache__/
+*.pyc

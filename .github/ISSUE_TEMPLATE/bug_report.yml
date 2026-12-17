@@ -1,0 +1,62 @@
+name: Bug report
+description: Report a problem with ARGUS
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please remove passwords, keys, tokens, public IPs, router config dumps and personal device names before submitting.
+  - type: input
+    id: version
+    attributes:
+      label: ARGUS version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: router
+    attributes:
+      label: Router model and firmware
+      placeholder: "RT-BE96U, Asuswrt-Merlin 3006.102.9"
+    validations:
+      required: true
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: Deployment
+      options:
+        - Docker Compose
+        - Docker single container
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Open the ... tab
+2. Select ...
+3. See ..."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and logs
+      description: Paste sanitized logs or attach screenshots.
+    validations:
+      required: true
+  - type: checkboxes
+    id: sanitized
+    attributes:
+      label: Sensitive data
+      options:
+        - label: I removed secrets, public IPs and personal device details from this report and its attachments.
+          required: true
