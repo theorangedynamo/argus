@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 - 2026-12-17
+
+- Keep maintainer credit and copyright on the `theorangedynamo` handle only.
+- Clarify that ARGUS stays read-only on your network.
+- Stretch the tab row to align with the full content width.
+
 ## 1.0.0 - 2026-12-17
 
 First public release.
