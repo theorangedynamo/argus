@@ -108,7 +108,8 @@
   /* tabs */
   .tabs { display: flex; gap: 3px; flex-wrap: wrap; margin-bottom: 12px; }
   .tabs button { background: var(--tab); color: var(--tabText); border: 1px solid var(--line2); border-bottom: 2px solid transparent;
-                 border-radius: 5px 5px 0 0; padding: 8px 9px; font: inherit; font-size: 12.5px; cursor: pointer; letter-spacing: .4px; }
+                 border-radius: 5px 5px 0 0; padding: 8px 9px; font: inherit; font-size: 12.5px; cursor: pointer; letter-spacing: .4px;
+                 flex: 1 0 auto; text-align: center; }
   .tabs button:hover { color: var(--strong); background: var(--tabHover); }
   .tabs button.active { background: var(--tabActive); color: var(--tabActiveText); border-color: var(--line2); border-bottom-color: var(--cyan); font-weight: 600; }
   .tabpane { display: none; }
