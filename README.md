@@ -328,7 +328,7 @@ The firmware, firewall and protection engines are built and maintained by other 
 All credit for firmware, firewall enforcement and protection belongs to their authors and
 maintainers.
 
-**ARGUS**: created and maintained by **Ralph Hardy** ([theorangedynamo](https://github.com/theorangedynamo)).
+**ARGUS**: created and maintained by [theorangedynamo](https://github.com/theorangedynamo).
 
 If you find ARGUS useful, consider supporting the project: [paypal.me/theorangedynamo](https://paypal.me/theorangedynamo).
 
