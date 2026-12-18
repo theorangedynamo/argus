@@ -2,7 +2,7 @@
 
 **Firewall analytics for ASUS routers.**
 
-ARGUS is a self-hosted dashboard for ASUS routers running Asuswrt-Merlin and Skynet. It keeps a long-term history of firewall blocks, attackers, devices and router events on your own hardware. No accounts, cloud service, ads or tracking. It is read-only and independent: not affiliated with ASUS, Asuswrt-Merlin, Trend Micro or Skynet.
+ARGUS is a free and open source (MIT) self-hosted dashboard for ASUS routers running Asuswrt-Merlin and Skynet. It keeps a long-term history of firewall blocks, attackers, devices and router events on your own hardware. No accounts, cloud service, ads or tracking. It is read-only and independent: not affiliated with ASUS, Asuswrt-Merlin, Trend Micro or Skynet.
 
 [**Setup instructions →**](https://argus.labsmith.dev/setup) · [Supported models](https://argus.labsmith.dev/models) · [Documentation](#documentation) · [Product info](docs/product-info.md)
 
