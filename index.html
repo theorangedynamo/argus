@@ -1068,7 +1068,7 @@
         <div class="setup-result" id="setup-result"></div>
         <details class="installkey pull-only">
           <summary>Install a private key by pasting it (optional)</summary>
-          <div class="setup-warn">This page has no login. Anyone who can reach it on your LAN could install a key. Use this only on a trusted network, or place the key file on the ARGUS host and set its path above.</div>
+          <div class="setup-warn">Login is currently off. Anyone who can reach this page on your LAN could install a key. Turn on Access control below, or use this only on a trusted network and place the key file on the ARGUS host.</div>
           <textarea id="setup-key-text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"></textarea>
           <div class="setup-actions"><button class="btn" id="setup-key-btn" type="button">Validate &amp; install key</button><span class="muted" id="setup-key-msg"></span></div>
         </details>
@@ -1101,7 +1101,7 @@
             <div class="fld"><label for="auth-current">Current password</label>
               <input id="auth-current" type="password" autocomplete="current-password"></div>
             <div class="fld"><label for="auth-new">New password</label>
-              <div class="pwfield"><input id="auth-new" type="password" autocomplete="new-password" placeholder="Leave blank to keep current password"><span class="pwstrength" id="auth-new-strength">Strength</span></div>
+              <div class="pwfield"><input id="auth-new" type="password" autocomplete="new-password" placeholder="At least 12 characters"><span class="pwstrength" id="auth-new-strength">Strength</span></div>
               <div class="hint">Minimum <b>Good</b>: 12+ characters with 3 of lowercase, uppercase, numbers and symbols.</div></div>
             <div class="fld"><label for="auth-new2">Repeat new password</label>
               <input id="auth-new2" type="password" autocomplete="new-password"></div>
@@ -1301,7 +1301,7 @@ sh /jffs/scripts/firewall collect</pre></div>
       <div class="head"><h2>Alerts &amp; notifications</h2><span class="meta">event alerts · channels · digest</span></div>
       <div class="inner">
         <div class="setup-result" id="notify-result"></div>
-        <div class="ticker">Send notifications when something important happens. Secrets are write-only: leave a configured secret blank to keep it. ARGUS has no login; keep it on a trusted LAN or tailnet.</div>
+        <div class="ticker">Send notifications when something important happens. Secrets are write-only: leave a configured secret blank to keep it. Login is optional in Setup → Access control; keep ARGUS on a trusted LAN or tailnet.</div>
         <h3 class="sec-h">Channels</h3>
         <div id="notify-channels" class="notify-grid"><div class="ticker">Loading notification settings…</div></div>
         <div class="setup-actions"><button class="btn primary" id="notify-save" type="button">Save notification settings</button></div>
@@ -1576,7 +1576,7 @@ const fmtBytes = n => {
   while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
   return (n < 0 ? "-" : "") + (i === 0 ? Math.round(v) : v.toFixed(v >= 100 ? 0 : v >= 10 ? 1 : 2)) + " " + u[i];
 };
-const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const timeStr = ts => new Date(ts * 1000).toLocaleTimeString("en-US", {hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false});
 const dateStr = ts => ts === null || ts === undefined ? "–" : new Date(ts * 1000).toLocaleString("en-US", {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit", hour12:false});
 const dayStr = ts => ts === null || ts === undefined ? "–" : new Date(ts * 1000).toLocaleString("en-US", {month:"short", day:"numeric"});
@@ -1989,16 +1989,6 @@ function openSetupUpdate() {
     window.scrollTo(0, y);
   }, 120);
 }
-async function loadUpdateBadge() {
-  try {
-    const r = await fetch("/api/config", {cache: "no-store"});
-    const d = await r.json();
-    if (d.skynet_update) renderSkynetUpdate(d.skynet_update);
-    renderArgusUpdate(d.argus_update || {current: d.argus_version});
-  } catch (e) {}
-}
-
-
 /* ---------- new feature tabs (Protection, Apps, Clients, Events, Investigate) ---------- */
 function exportLinks(dataset, from, to) {
   const qs = (Number.isFinite(from) && Number.isFinite(to)) ? `&from=${from}&to=${to}` : "";
@@ -2234,7 +2224,7 @@ function renderClients(d) {
   if (d.new_7d > 0) {
     bnr.hidden = false;
     bnr.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 22 20H2L12 3.5Z"/><line x1="12" y1="9.8" x2="12" y2="14"/><circle cx="12" cy="17" r=".7" fill="currentColor"/></svg>` +
-      `<div><b>${d.new_7d} new device${d.new_7d === 1 ? "" : "s"} seen in the last 7 days</b> — ${d.new_24h} in the last 24 h. First seen: ` +
+      `<div><b>${esc(d.new_7d)} new device${d.new_7d === 1 ? "" : "s"} seen in the last 7 days</b> — ${esc(d.new_24h)} in the last 24 h. First seen: ` +
       (d.new_clients || []).slice(0, 6).map(c => `<span class="chip">${esc(c.name || c.mac)} <span class="muted">${esc(c.mac)}</span></span>`).join(" ") +
       `</div>`;
   } else { bnr.hidden = true; bnr.innerHTML = ""; }
@@ -2292,7 +2282,7 @@ function investigateHTML(d, compact) {
     h += `<div class="kpi" style="margin-top:8px">
       <div class="rcard"><div class="rk">Address</div><div class="rv mono" style="font-size:13px">${esc(d.ip)}</div><div class="rsub">${esc(d.name || "no local name")} ${d.country ? "· " + esc(d.country) + " " + esc(countryName(d.country)) : ""}</div></div>
       <div class="rcard"><div class="rk">Events seen</div><div class="rv">${fmt(Object.values(tot).reduce((a, b) => a + b, 0))}</div><div class="rsub">first ${esc(dateStr(d.first))} · last ${esc(dateStr(d.last))}</div></div>
-      <div class="rcard"><div class="rk">Kinds</div><div class="rv" style="font-size:12px">${Object.entries(tot).map(([k, v]) => `k${k}: ${fmt(v)}`).join(" · ") || "none"}</div><div class="rsub">Skynet event kinds</div></div></div>`;
+      <div class="rcard"><div class="rk">Kinds</div><div class="rv" style="font-size:12px">${Object.entries(tot).map(([k, v]) => `k${esc(k)}: ${fmt(v)}`).join(" · ") || "none"}</div><div class="rsub">Skynet event kinds</div></div></div>`;
     if (d.tailnet) {
       const tn = d.tailnet;
       if (!tn.found) h += sec("Tailnet", '<div class="ticker">Tailscale tailnet address — no matching device in the current Tailscale snapshot.</div>');
@@ -2845,6 +2835,7 @@ async function testNotifyChannel(cid) {
 async function loadAlerts() {
   try {
     const r = await fetch("/api/alerts", {cache: "no-store"});
+    if (r.status === 401) { location.href = "/login"; return; }
     const d = await r.json();
     if (d.ok) renderAlerts(d);
     else $("notify-channels").innerHTML = '<div class="ticker">Could not load notification settings: ' + esc(d.error || "error") + '</div>';
@@ -3065,6 +3056,7 @@ function logoutAuth() {
 async function loadSetup(force) {
   try {
     const r = await fetch("/api/config", {cache: "no-store"});
+    if (r.status === 401) { location.href = "/login"; return; }
     setupData = await r.json();
     DEMO_MODE = !!setupData.demo;
     applyDemoMode();
@@ -3094,7 +3086,7 @@ async function loadSetup(force) {
     renderArgusUpdate(setupData.argus_update || {current: setupData.argus_version});
     if (setupData.status && typeof setOnline === "function") setOnline(setupData.status);
     applyDemoMode();
-    loadAuth();
+    if (force) loadAuth();
   } catch (e) {
     $("st-conn").textContent = "cannot load configuration";
     $("st-conn-sub").textContent = String(e);
@@ -3185,6 +3177,7 @@ async function loadActive() {
   try {
     const url = tab === "overview" ? "/api/overview" + overviewQuery() : "/api/insights" + insightsQuery(tab);
     const r = await fetch(url, {cache: "no-store"});
+    if (r.status === 401) { location.href = "/login"; return; }
     if (seq !== loadSeq || curTab !== tab) return;
     if (r.status === 503) { $("stat").textContent = "COLLECTING…"; return; }
     if (!r.ok) throw new Error("HTTP " + r.status);
@@ -3255,14 +3248,16 @@ document.querySelectorAll('input[name="connmode"]').forEach(r => r.addEventListe
 $("push-install-btn").addEventListener("click", () => pushArm("install"));
 $("push-uninstall-btn").addEventListener("click", () => pushArm("uninstall"));
 $("sh-refresh").addEventListener("click", refreshShodan);
-$("tn-search").addEventListener("input", filterTailnet);
+let tnSearchTimer = 0;
+$("tn-search").addEventListener("input", () => { clearTimeout(tnSearchTimer); tnSearchTimer = setTimeout(filterTailnet, 120); });
 document.addEventListener("click", ev => {
   const q = ev.target.closest(".qlink[data-q]");
   if (q) { ev.preventDefault(); openDrawer(q.dataset.q); return; }
   const cb = ev.target.closest("[data-evcat]");
   if (cb) { evCat = cb.dataset.evcat; if (EV_DATA) renderEvents(EV_DATA); }
 });
-$("ev-search").addEventListener("input", () => { if (EV_DATA) filterEvents(); });
+let evSearchTimer = 0;
+$("ev-search").addEventListener("input", () => { clearTimeout(evSearchTimer); evSearchTimer = setTimeout(() => { if (EV_DATA) filterEvents(); }, 120); });
 $("inv-go").addEventListener("click", () => { const q = $("inv-q").value.trim(); if (q) { $("inv-results").dataset.searched = "1"; runInvestigate(q, "inv-results"); } });
 $("inv-q").addEventListener("keydown", e => { if (e.key === "Enter") $("inv-go").click(); });
 $("inv-clear").addEventListener("click", () => { $("inv-q").value = ""; delete $("inv-results").dataset.searched; $("inv-results").innerHTML = '<div class="empty">Enter an address or name to search ARGUS\'s history: Skynet events, block lists, AiProtection blocks, DPI apps, clients and router events.</div>'; });
@@ -3291,18 +3286,37 @@ function wrapTables() {
     w.appendChild(t);
   });
 }
-const tableObserver = new MutationObserver(() => wrapTables());
+let tableWrapQueued = false;
+const tableObserver = new MutationObserver(() => {
+  if (tableWrapQueued) return;
+  tableWrapQueued = true;
+  requestAnimationFrame(() => {
+    tableWrapQueued = false;
+    tableObserver.disconnect();       // wrapping tables mutates the DOM; avoid retriggering
+    wrapTables();
+    tableObserver.observe(document.body, {childList: true, subtree: true});
+  });
+});
 tableObserver.observe(document.body, {childList: true, subtree: true});
 wrapTables();
 loadStateFromHash();
 syncRangeControls();
-loadUpdateBadge();
 loadNewDeviceBadge();
 loadActive();
 loadSetup(true);
 setInterval(loadActive, 30000);
+let chartResizeFrame = 0;
 window.addEventListener("resize", () => {
-  for (const id in charts) { const a = charts[id]; drawChart(id, a.series, a.keys, a.gran, a.fmtVal, a.fillKey); }
+  if (chartResizeFrame) return;
+  chartResizeFrame = requestAnimationFrame(() => {
+    chartResizeFrame = 0;
+    for (const id in charts) {
+      const el = document.getElementById(id);
+      if (!el || !el.getBoundingClientRect().width) continue;  // skip hidden tabs
+      const a = charts[id];
+      drawChart(id, a.series, a.keys, a.gran, a.fmtVal, a.fillKey);
+    }
+  });
 });
 </script>
 </body>

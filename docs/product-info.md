@@ -239,8 +239,8 @@ docker compose -f docker/docker-compose.yml up -d --build
 
 Run that from the repo root. `data/` is runtime state, git-ignored: `skynet.db` (the only irreplaceable file: the long-term
 event store, plus its WAL files while running), plus disposable snapshot/lists/country-zones/cache
-files. Put a reverse proxy in front if you want a hostname and TLS; ARGUS has no login, so keep it on
-your LAN or tailnet (`docker/docker-compose.yml` publishes `8099:8099`, adjust to bind an IP). To back up
+files. Put a reverse proxy in front if you want a hostname and TLS; ARGUS has an optional admin login
+(off by default; Setup → Access control), so keep it on your LAN or tailnet unless login and HTTPS are configured. To back up
 while running, copy the whole `data/` directory or use SQLite's `.backup`; never copy just
 `skynet.db` on its own.
 

@@ -13,7 +13,7 @@ This guide takes you from a supported router to a running dashboard using Docker
 - A Linux host, VM, NAS or Raspberry Pi with Python 3.10+ and `openssh-client` (one-line installer), or **Docker Engine** with **Docker Compose v2** (`docker compose version` works).
 - Network access from the ARGUS host to the router's SSH port (usually 22) and from your browser to the ARGUS port (default **8099**).
 
-ARGUS has **no login**. Keep it on your LAN or a private Tailscale tailnet. Do not publish it on the public internet.
+ARGUS has an **optional admin login** (off by default; enable it in **Setup → Access control**). Keep it on your LAN or a private Tailscale tailnet, and put HTTPS in front if you enable login and need it beyond the LAN. Do not publish it on the public internet.
 
 The full supported-router table, matching Asuswrt-Merlin and Skynet requirements, is in the main [README](../README.md#supported-routers).
 

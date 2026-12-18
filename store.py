@@ -197,20 +197,30 @@ class Store:
                 last = 0
                 self.set_meta("generation", gen)
                 self.set_meta("last_router_id", 0)
-            rows = snap_con.execute(
+            # Pull the new router rows in bounded batches instead of one 500k
+            # fetchall + second full list; this keeps memory flat on first sync.
+            cur = snap_con.execute(
                 "SELECT id, ts, kind, src, dst, proto, sport, dport, len, inif, outif, mac, flags, "
-                "icmp_type, icmp_code FROM events WHERE id > ? ORDER BY id LIMIT 500000",
+                "icmp_type, icmp_code FROM events WHERE id > ? ORDER BY id",
                 (last,),
-            ).fetchall()
-            if rows:
-                self.con.executemany(
-                    "INSERT OR IGNORE INTO events(router_id, generation, ts, kind, src, dst, proto, sport, "
-                    "dport, len, inif, outif, mac, flags, icmp_type, icmp_code, captured_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    [(r[0], gen, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11],
-                      r[12], r[13], r[14], now) for r in rows],
-                )
-                self.set_meta("last_router_id", rows[-1][0])
+            )
+            last_id = last
+            insert_sql = (
+                "INSERT OR IGNORE INTO events(router_id, generation, ts, kind, src, dst, proto, sport, "
+                "dport, len, inif, outif, mac, flags, icmp_type, icmp_code, captured_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
+            )
+            while True:
+                rows = cur.fetchmany(5000)
+                if not rows:
+                    break
+                self.con.executemany(insert_sql, [
+                    (r[0], gen, r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10], r[11],
+                     r[12], r[13], r[14], now) for r in rows
+                ])
+                last_id = rows[-1][0]
+            if last_id != last:
+                self.set_meta("last_router_id", last_id)
 
         # hours rollup: first run copies all of Skynet's history; after that resync the last
         # couple of hours (they keep incrementing) plus everything newer

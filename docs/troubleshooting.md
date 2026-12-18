@@ -245,7 +245,7 @@ That is expected. Secrets are write-only: API responses report `has_token`, `has
 
 ### Settings change is visible to other users
 
-ARGUS has no login. Anyone who can reach ARGUS on the LAN or tailnet can edit channel settings, rules, compose settings and retention. Keep ARGUS on a trusted network or behind a private proxy/tailnet guard.
+ARGUS login is off by default. Anyone who can reach ARGUS on the LAN or tailnet can edit channel settings, rules, compose settings and retention. Enable **Setup → Access control**, or keep ARGUS on a trusted network or behind a private proxy/tailnet guard.
 
 ### Request blocked with "invalid host" or 403 origin not allowed
 

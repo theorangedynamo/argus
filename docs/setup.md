@@ -10,7 +10,7 @@ This guide covers installing ARGUS on Linux, a Raspberry Pi or Docker, configuri
 | Firewall data | Skynet v9 installed with Packet Logging enabled (`history.db`). Skynet needs IPSet 6 or 7, SSH access and a writable USB partition. |
 | ARGUS host | Linux host, VM, NAS or Raspberry Pi with Python 3.10+ and `openssh-client` (bare metal), or Docker Engine and Docker Compose v2. Port 8099 is published by default. |
 | Network | The ARGUS host can reach the router over SSH (pull mode) or the router can reach the ARGUS host over HTTP (push mode). Your browser can reach the ARGUS port. |
-| Security | ARGUS has no login. Expose it only on your LAN or a private Tailscale tailnet. |
+| Security | ARGUS has an optional admin login (off by default; Setup → Access control). Expose it only on your LAN or a private Tailscale tailnet, or put HTTPS in front if login is enabled. |
 
 ARGUS is read-only. It never writes to the router, changes Skynet rules, or edits router settings.
 
@@ -114,7 +114,7 @@ A working stack folder looks like this:
     └── argus_key      # private key, chmod 600, never commit
 ```
 
-`data/` is runtime state and is git-ignored. It contains `skynet.db` (the long-term SQLite store), `config.json` (settings saved from the Setup tab), status/cache files and router snapshots.
+`data/` is runtime state and is git-ignored. It contains `skynet.db` (the long-term SQLite store), `config.json` (settings saved from the Setup tab), `notify.json` (notification channels/rules, mode `600`), optional `auth.json` (admin login hash and session secret, mode `600`), status/cache files and router snapshots.
 
 ### Production compose example
 
@@ -252,7 +252,7 @@ Open **Setup** in the dashboard. Status cards at the top show the active connect
 
 ### Access control (optional login)
 
-ARGUS has no login by default. To require a login, open **Setup → Access control**, turn on **Require login**, and create an admin username and password. Passwords are stored as a salted scrypt hash in `data/auth.json` (mode `600`) and are never shown again.
+ARGUS has no login by default. To require a login, open **Setup → Access control**, fill in the admin username and password twice, and click **Enable login**. Passwords are stored as a salted scrypt hash in `data/auth.json` (mode `600`) and are never shown again.
 
 - Minimum password strength is **Good**: 12 or more characters with at least three of lowercase, uppercase, numbers and punctuation. The form shows Very weak, Weak, Good or Strong as you type; Weak is not accepted.
 - Enter the password twice to enable.
@@ -291,7 +291,7 @@ Chosen in Setup under **Configuration → ARGUS pulls from the router (SSH)**. F
 
 Click **Test connection** to check SSH, router model/firmware, Skynet folder and required files. Click **Save & apply**. The collector wakes immediately and reconnects.
 
-If you prefer installing the key from the browser, expand **Install a private key by pasting it**. The text box is write-only and the page has no login, so use it only on a trusted network.
+If you prefer installing the key from the browser, expand **Install a private key by pasting it**. The text box is write-only; if login is still off, anyone on the network can reach it, so enable Access control or use it only on a trusted network.
 
 ## 7. Push mode (router → ARGUS)
 
@@ -398,7 +398,7 @@ and the guard environment values.
 
 ARGUS can send push or email notifications when selected events happen. Open the **Notify** tab to configure alerts and notifications. (The channels, rules, quiet hours and digest are no longer on the Setup tab.) Notification configuration lives in `data/notify.json` (mode 0600); alert state and the notification log are tables in `data/skynet.db`. Secrets are write-only: the API and page never return a saved token or password, and an input left blank keeps the saved value.
 
-ARGUS has no login. Anyone who can open it can change notification settings, so keep ARGUS on a trusted LAN or tailnet.
+When login is off, anyone who can open ARGUS can change notification settings. Enable **Setup → Access control** or keep ARGUS on a trusted LAN or tailnet.
 
 ### Channels
 

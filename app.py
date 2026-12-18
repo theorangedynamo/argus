@@ -440,10 +440,10 @@ def save_config(patch):
     clean, err = validate_config(patch)
     if err:
         return None, err
-    newcfg = dict(CONFIG)
-    newcfg.update(clean)
-    atomic_write(CFG_PATH, (json.dumps(newcfg, indent=2, sort_keys=True) + "\n").encode())
     with CFG_LOCK:
+        newcfg = dict(CONFIG)
+        newcfg.update(clean)
+        atomic_write(CFG_PATH, (json.dumps(newcfg, indent=2, sort_keys=True) + "\n").encode())
         CONFIG.clear()
         CONFIG.update(newcfg)
     return newcfg, None
@@ -2301,10 +2301,25 @@ def ip2str(v):
 
 
 def atomic_write(path, data: bytes):
-    tmp = path + ".tmp"
-    with open(tmp, "wb") as f:
-        f.write(data)
-    os.replace(tmp, path)
+    """Write bytes atomically using a unique temp file beside the target.
+
+    A fixed ``<path>.tmp`` lets concurrent writers clobber each other's temp
+    file; mkstemp also gives the file mode 600, which suits config/secret data.
+    """
+    target_dir = os.path.dirname(path) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=target_dir)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def ssh_bytes(cmd, timeout=90, override=None):
@@ -2342,13 +2357,30 @@ def parse_devices_text(text):
     return names, settings
 
 
+_DEVICE_NAMES_CACHE = {"sig": None, "names": {}}
+
+
 def load_device_names():
-    if os.path.isfile(DEV_PATH):
-        try:
-            return parse_devices_text(open(DEV_PATH, errors="replace").read())[0]
-        except Exception:
-            pass
-    return {}
+    """Return map IP -> device name from devices.txt, cached by mtime/size.
+
+    The collector rewrites devices.txt as router leases change; re-parsing it
+    on every overview/insights request is unnecessary while it is unchanged.
+    """
+    try:
+        st = os.stat(DEV_PATH)
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return {}
+    if _DEVICE_NAMES_CACHE["sig"] == sig:
+        return dict(_DEVICE_NAMES_CACHE["names"])
+    try:
+        with open(DEV_PATH, errors="replace") as fh:
+            names = parse_devices_text(fh.read())[0]
+    except Exception:
+        return {}
+    _DEVICE_NAMES_CACHE["sig"] = sig
+    _DEVICE_NAMES_CACHE["names"] = names
+    return dict(names)
 
 
 # ---------------------------------------------------------------- ban-list attribution
@@ -4708,6 +4740,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 LOGIN_FAILS = {}
 LOGIN_FAIL_LOCK = threading.Lock()
 LOGIN_MAX_FAILS = 5
+LOGIN_PEER_MAX_FAILS = 20
 LOGIN_WINDOW = 600
 
 
@@ -4715,30 +4748,51 @@ def _auth_on():
     return not DEMO and argus_auth.is_enabled(DATA)
 
 
-def _login_blocked(ip):
+def _login_keys(ip, peer):
+    """Throttle both the derived client address and the connecting peer.
+
+    The peer cap stops a spoofed X-Forwarded-For chain from creating unlimited
+    buckets when ARGUS runs behind a trusted local proxy.
+    """
+    pk = peer or ip
+    return [("ip:" + str(ip), LOGIN_MAX_FAILS), ("peer:" + str(pk), LOGIN_PEER_MAX_FAILS)]
+
+
+def _login_blocked(ip, peer=None):
     now = time.time()
     with LOGIN_FAIL_LOCK:
-        arr = [t for t in LOGIN_FAILS.get(ip, []) if now - t < LOGIN_WINDOW]
-        if arr:
-            LOGIN_FAILS[ip] = arr
-        else:
-            LOGIN_FAILS.pop(ip, None)
-        if len(arr) >= LOGIN_MAX_FAILS:
-            return True, max(1, int(LOGIN_WINDOW - (now - arr[0])))
+        for key, limit in _login_keys(ip, peer):
+            arr = [t for t in LOGIN_FAILS.get(key, []) if now - t < LOGIN_WINDOW]
+            if arr:
+                LOGIN_FAILS[key] = arr
+            else:
+                LOGIN_FAILS.pop(key, None)
+            if len(arr) >= limit:
+                return True, max(1, int(LOGIN_WINDOW - (now - arr[0])))
         return False, 0
 
 
-def _login_record_fail(ip):
+def _login_record_fail(ip, peer=None):
+    """Record a failed login for both keys and keep the failure table bounded."""
     now = time.time()
     with LOGIN_FAIL_LOCK:
-        arr = [t for t in LOGIN_FAILS.get(ip, []) if now - t < LOGIN_WINDOW]
-        arr.append(now)
-        LOGIN_FAILS[ip] = arr[-LOGIN_MAX_FAILS:]
+        for key, limit in _login_keys(ip, peer):
+            arr = [t for t in LOGIN_FAILS.get(key, []) if now - t < LOGIN_WINDOW]
+            arr.append(now)
+            LOGIN_FAILS[key] = arr[-limit:]
+        if len(LOGIN_FAILS) > 4096:
+            stale = [k for k, v in LOGIN_FAILS.items() if not v or now - v[-1] >= LOGIN_WINDOW]
+            for k in stale[:2048]:
+                LOGIN_FAILS.pop(k, None)
+            if len(LOGIN_FAILS) > 4096:
+                for k in list(LOGIN_FAILS)[:len(LOGIN_FAILS) - 4096]:
+                    LOGIN_FAILS.pop(k, None)
 
 
-def _login_clear(ip):
+def _login_clear(ip, peer=None):
     with LOGIN_FAIL_LOCK:
-        LOGIN_FAILS.pop(ip, None)
+        for key, _limit in _login_keys(ip, peer):
+            LOGIN_FAILS.pop(key, None)
 
 
 def _login_page(error="", username="", status=200):
@@ -4752,7 +4806,24 @@ def _login_page(error="", username="", status=200):
     return status, html.encode("utf-8"), "text/html; charset=utf-8"
 
 
+PUSH_MAX_DECOMPRESSED = 256 * 1024 * 1024
+
+
+def _gunzip_capped(raw, max_bytes=PUSH_MAX_DECOMPRESSED):
+    """Decompress a gzip push bundle without letting a gzip bomb exhaust memory."""
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw), mode="rb") as gz:
+            out = gz.read(max_bytes + 1)
+    except Exception as e:
+        raise ValueError("invalid gzip push bundle: %s" % e)
+    if len(out) > max_bytes:
+        raise ValueError("push bundle is too large after decompression")
+    return out
+
+
 class Handler(BaseHTTPRequestHandler):
+    timeout = 30  # drop slow/stalled clients instead of holding a thread forever
+
     def log_message(self, fmt, *args):
         pass
 
@@ -4889,8 +4960,8 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             self._send_login("Enter your username and password.", "", 400)
             return
-        ip, _peer = self._client_ips()
-        blocked, retry = _login_blocked(ip)
+        ip, peer = self._client_ips()
+        blocked, retry = _login_blocked(ip, peer)
         if blocked:
             self._send_login("Too many sign-in attempts. Try again in %d minutes." % max(1, (retry + 59) // 60), username, 429)
             return
@@ -4898,10 +4969,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_login("Enter your username and password.", username, 400)
             return
         if not argus_auth.authenticate(DATA, username, password):
-            _login_record_fail(ip)
+            _login_record_fail(ip, peer)
             self._send_login("Incorrect username or password.", username, 401)
             return
-        _login_clear(ip)
+        _login_clear(ip, peer)
         token = argus_auth.make_session(DATA, username)
         self.send_response(303)
         self.send_header("Location", "/")
@@ -4984,15 +5055,27 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _client_ips(self):
+        """Return (client_ip, peer_ip), trusting only the last proxy hop.
+
+        Only a trusted proxy's X-Forwarded-For is considered, and the chain is
+        read from the right so a client-supplied leftmost value cannot spoof the
+        address used for login throttling and tailnet checks.
+        """
         peer = (self.client_address[0] if self.client_address else "") or ""
         if peer.startswith("::ffff:"):
             peer = peer[7:]
         ip = peer
         xff = self.headers.get("X-Forwarded-For", "") if self.headers else ""
         if xff and _ip_in_nets(peer, TRUSTED_PROXY_NETS):
-            first = xff.split(",")[0].strip()
-            if first:
-                ip = first.split("%")[0]
+            hops = [h.strip().split("%")[0] for h in xff.split(",") if h.strip()]
+            for hop in reversed(hops):
+                try:
+                    ipaddress.ip_address(hop)
+                except ValueError:
+                    continue
+                if not _ip_in_nets(hop, TRUSTED_PROXY_NETS):
+                    ip = hop
+                    break
         return ip, peer
 
     def _guard_ok(self):
@@ -5230,7 +5313,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         try:
             os.makedirs(PUSH_INBOX, exist_ok=True)
-            fn = os.path.join(PUSH_INBOX, "%d_%d.tailnet" % (int(time.time()), threading.get_ident()))
+            fn = os.path.join(PUSH_INBOX, "%d_%s.tailnet" % (int(time.time()), secrets.token_hex(8)))
             atomic_write(fn, json.dumps(clean).encode())
             _wake.set()
         except Exception as e:
@@ -5257,15 +5340,15 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(n)
         try:
             if raw[:2] == b"\x1f\x8b":
-                raw = gzip.decompress(raw)
-            if len(raw) > 256 * 1024 * 1024 or not raw.startswith(b"#ARGUS-PUSH 1\n"):
+                raw = _gunzip_capped(raw, PUSH_MAX_DECOMPRESSED)
+            if len(raw) > PUSH_MAX_DECOMPRESSED or not raw.startswith(b"#ARGUS-PUSH 1\n"):
                 raise ValueError("not an ARGUS push bundle")
         except Exception as e:
             self._send(400, json.dumps({"ok": False, "error": self._err(e, 200)}).encode(), "application/json")
             return
         try:
             os.makedirs(PUSH_INBOX, exist_ok=True)
-            fn = os.path.join(PUSH_INBOX, "%d_%d.bundle" % (int(time.time()), threading.get_ident()))
+            fn = os.path.join(PUSH_INBOX, "%d_%s.bundle" % (int(time.time()), secrets.token_hex(8)))
             atomic_write(fn, raw)
             _wake.set()
         except Exception as e:
@@ -5283,6 +5366,12 @@ class Handler(BaseHTTPRequestHandler):
             return
         if TURNSTILE_ENABLED and path == "/gate":
             self._handle_turnstile_gate()
+            return
+        if TURNSTILE_ENABLED and path not in ("/api/push/ingest", "/api/push/tailnet") and not self._gate_cookie_ok_header():
+            if path.startswith("/api/"):
+                self._send(403, b'{"ok":false,"error":"human verification required"}', "application/json")
+            else:
+                self._send_gate("", 403)
             return
         if DEMO:
             self._send(403, b'{"ok":false,"error":"demo mode is read-only"}', "application/json")

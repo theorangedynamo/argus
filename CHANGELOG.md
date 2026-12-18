@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.5 - 2026-12-18
+
+- Code review hardening: rightmost-hop XFF handling and per-peer login throttle, Turnstile gate on POSTs, bounded gzip push decompression, atomic temp files and locked config writes, handler timeout, random push inbox names.
+- Performance: cached auth state and device names, chunked event sync, fewer duplicate UI config fetches, debounced table observer, resize and search work.
+- Frontend: 401 responses redirect to login, stricter HTML escaping, password-change placeholder clarified.
+- Docs: updated login/TLS wording across README, setup, product info and troubleshooting; added code-style and review standards; CI checks auth.py.
+
 ## 1.0.4 - 2026-12-18
 
 - Show 20 asterisks in notification credential fields when a secret is already configured.

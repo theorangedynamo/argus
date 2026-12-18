@@ -2,7 +2,7 @@
 
 **Firewall analytics for ASUS routers.**
 
-ARGUS is a free and open source (MIT) self-hosted dashboard for ASUS routers running Asuswrt-Merlin and Skynet. It keeps a long-term history of firewall blocks, attackers, devices and router events on your own hardware. No accounts, cloud service, ads or tracking. It is read-only and independent: not affiliated with ASUS, Asuswrt-Merlin, Trend Micro or Skynet.
+ARGUS is a free and open source (MIT) self-hosted dashboard for ASUS routers running Asuswrt-Merlin and Skynet. It keeps a long-term history of firewall blocks, attackers, devices and router events on your own hardware. No cloud account, cloud service, ads or tracking. It is read-only and independent: not affiliated with ASUS, Asuswrt-Merlin, Trend Micro or Skynet.
 
 [**Setup instructions →**](https://argus.labsmith.dev/setup) · [Supported models](https://argus.labsmith.dev/models) · [Documentation](#documentation) · [Product info](docs/product-info.md)
 
@@ -23,7 +23,7 @@ It covers both install methods:
 - **Method 1:** one-line curl installer for Raspberry Pi or another Linux server
 - **Method 2:** Docker Compose
 
-After installing, open the dashboard and connect it to your router in the **Setup** tab. ARGUS has no login or TLS, so keep it on your LAN or tailnet.
+After installing, open the dashboard and connect it to your router in the **Setup** tab. ARGUS has an optional admin login (off by default; enable it in **Setup → Access control**) and no built-in TLS, so keep it on your LAN or tailnet unless you put it behind HTTPS.
 
 ## Screenshots
 
@@ -39,6 +39,7 @@ After installing, open the dashboard and connect it to your router in the **Setu
 - [Web UI guide](docs/webui.md) — every tab explained
 - [Product information](docs/product-info.md) — supported routers, features, architecture, files and technical details
 - [Troubleshooting](docs/troubleshooting.md) — common problems and fixes
+- [Code style and review standards](docs/code-style.md) — annotation and optimization expectations
 
 ## Contributing
 

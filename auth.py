@@ -10,6 +10,8 @@ import json
 import os
 import re
 import secrets
+import tempfile
+import threading
 import time
 
 AUTH_FILENAME = "auth.json"
@@ -25,8 +27,15 @@ _WEAK_RE = re.compile(
 _REPEAT_RE = re.compile(r"(.)\1{2,}")
 _SCRYPT_N, _SCRYPT_R, _SCRYPT_P, _SCRYPT_LEN = 2 ** 14, 8, 1, 32
 
+# auth.json changes only when an admin enables, disables or changes the password.
+# Cache the parsed file by (mtime_ns, size) so each protected request does not
+# re-open and re-parse JSON several times (the file is mode 600 and small).
+_CACHE = {"path": None, "sig": None, "cfg": None}
+_CACHE_LOCK = threading.Lock()
+
 
 def path(data_dir):
+    """Return the auth state file for a data directory."""
     return os.path.join(data_dir, AUTH_FILENAME)
 
 
@@ -40,33 +49,58 @@ def _unb64(text):
 
 
 def _empty():
+    """Return the safe default auth state (login off, no credentials)."""
     return {"enabled": False, "username": "", "salt": "", "password_hash": "",
             "session_secret": "", "updated_at": 0}
 
 
 def load(data_dir):
-    cfg = _empty()
+    """Load auth.json, using an mtime/size cache; always returns a fresh dict copy."""
+    target = path(data_dir)
     try:
-        raw = json.load(open(path(data_dir), encoding="utf-8"))
-        if isinstance(raw, dict):
-            cfg.update(raw)
-    except Exception:
-        pass
+        st = os.stat(target)
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        sig = None
+    with _CACHE_LOCK:
+        if _CACHE["path"] == target and _CACHE["sig"] == sig and _CACHE["cfg"] is not None:
+            return dict(_CACHE["cfg"])
+    cfg = _empty()
+    if sig is not None:
+        try:
+            with open(target, encoding="utf-8") as fh:
+                raw = json.load(fh)
+            if isinstance(raw, dict):
+                cfg.update(raw)
+        except Exception:
+            pass
+    with _CACHE_LOCK:
+        _CACHE.update({"path": target, "sig": sig, "cfg": dict(cfg)})
     return cfg
 
 
 def _save(data_dir, cfg):
+    """Atomically write auth.json with mode 600 and invalidate the cache."""
     os.makedirs(data_dir, exist_ok=True)
     target = path(data_dir)
-    tmp = target + ".tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(json.dumps(cfg, indent=1) + "\n")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, target)
+    fd, tmp = tempfile.mkstemp(prefix=".auth-", dir=data_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(cfg, indent=1) + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, target)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    with _CACHE_LOCK:
+        _CACHE.update({"path": None, "sig": None, "cfg": None})
 
 
 def is_enabled(data_dir, demo=False):
+    """True only when login is fully configured and not running as the demo."""
     if demo:
         return False
     cfg = load(data_dir)
@@ -75,6 +109,7 @@ def is_enabled(data_dir, demo=False):
 
 
 def public(data_dir, demo=False):
+    """Return the non-secret auth state suitable for an API response."""
     cfg = load(data_dir)
     on = is_enabled(data_dir, demo=demo)
     return {"enabled": on, "username": cfg.get("username", "") if on else "",
@@ -82,6 +117,12 @@ def public(data_dir, demo=False):
 
 
 def password_strength(password):
+    """Classify a password as very_weak, weak, good or strong.
+
+    The thresholds are mirrored in index.html so the meter matches the backend.
+    Minimum accepted is Good: 12+ chars with at least three character classes
+    and no obvious repeated/sequential/common password pattern.
+    """
     pw = password or ""
     if not pw:
         return "very_weak"
@@ -97,6 +138,7 @@ def password_strength(password):
 
 
 def validate_username(username):
+    """Validate and trim an admin username; returns (username, error)."""
     username = str(username or "").strip()
     if not _USER_RE.match(username):
         return None, "Username must be 3-32 characters: letters, numbers, dot, dash or underscore"
@@ -104,6 +146,7 @@ def validate_username(username):
 
 
 def validate_password(password, confirm):
+    """Check confirmation, length and minimum strength; returns (password, error)."""
     password = str(password or "")
     if password != str(confirm or ""):
         return None, "Passwords do not match"
@@ -116,6 +159,7 @@ def validate_password(password, confirm):
 
 
 def _hash_password(password, salt_b64):
+    """Derive the stored scrypt hash for a password and base64 salt."""
     salt = _unb64(salt_b64)
     raw = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=_SCRYPT_N,
                          r=_SCRYPT_R, p=_SCRYPT_P, dklen=_SCRYPT_LEN)
@@ -123,6 +167,7 @@ def _hash_password(password, salt_b64):
 
 
 def _check_password(password, salt_b64, expected_b64):
+    """Constant-time verification of a submitted password against the stored hash."""
     try:
         candidate = _hash_password(str(password or ""), salt_b64)
     except Exception:
@@ -131,6 +176,7 @@ def _check_password(password, salt_b64, expected_b64):
 
 
 def enable(data_dir, username, password, confirm):
+    """Create the admin credentials and turn login on; returns (cfg, error)."""
     username, err = validate_username(username)
     if err:
         return None, err
@@ -150,6 +196,7 @@ def enable(data_dir, username, password, confirm):
 
 
 def authenticate(data_dir, username, password):
+    """Verify a login attempt without revealing whether the username or password was wrong."""
     cfg = load(data_dir)
     if not is_enabled(data_dir):
         return False
@@ -159,6 +206,7 @@ def authenticate(data_dir, username, password):
 
 
 def change_password(data_dir, current_password, new_password, confirm, demo=False):
+    """Rotate the password and session secret after verifying the current password."""
     if not is_enabled(data_dir, demo=demo):
         return None, "Login is not enabled"
     cfg = load(data_dir)
@@ -176,6 +224,7 @@ def change_password(data_dir, current_password, new_password, confirm, demo=Fals
 
 
 def disable(data_dir, current_password, demo=False):
+    """Clear credentials and turn login off after verifying the current password."""
     if not is_enabled(data_dir, demo=demo):
         return True, None
     cfg = load(data_dir)
@@ -188,6 +237,7 @@ def disable(data_dir, current_password, demo=False):
 
 
 def make_session(data_dir, username=None, now=None):
+    """Create a signed, expiring session cookie payload."""
     cfg = load(data_dir)
     if not is_enabled(data_dir):
         return ""
@@ -199,6 +249,7 @@ def make_session(data_dir, username=None, now=None):
 
 
 def verify_session(data_dir, value, now=None):
+    """Verify a session cookie signature, username and expiry."""
     if not is_enabled(data_dir):
         return False
     try:
