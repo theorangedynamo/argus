@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · ARGUS</title>
+<style>
+  :root { --bg:#0b1118; --panel:#121b26; --border:#243244; --text:#e7eef8; --muted:#8da1b9; --accent:#26c281; --accentText:#06130d; --bad:#f87171; }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; }
+  body { margin: 0; font: 15px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+         background: var(--bg); color: var(--text); display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .login-card { width: 100%; max-width: 390px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; padding: 28px; box-shadow: 0 18px 60px rgba(0,0,0,.35); }
+  .brand { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+  .brand h1 { font-size: 28px; letter-spacing: 2px; margin: 0; }
+  .brand span { color: var(--muted); font-size: 12px; letter-spacing: .8px; text-transform: uppercase; }
+  .sub { color: var(--muted); margin: 0 0 22px; font-size: 13.5px; }
+  label { display: block; color: var(--muted); font-size: 12px; font-weight: 600; margin: 14px 0 6px; letter-spacing: .3px; }
+  input[type=text], input[type=password] { width: 100%; background: #0c141e; color: var(--text); border: 1px solid var(--border);
+        border-radius: 8px; padding: 11px 12px; font-size: 15px; outline: none; }
+  input[type=text]:focus, input[type=password]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(38,194,129,.16); }
+  .error { background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.35); color: var(--bad);
+           border-radius: 8px; padding: 10px 12px; font-size: 13px; margin: 0 0 16px; }
+  .error[hidden] { display: none; }
+  button { width: 100%; margin-top: 22px; background: var(--accent); color: var(--accentText); border: 0; border-radius: 8px;
+           padding: 11px 14px; font-size: 14.5px; font-weight: 700; cursor: pointer; }
+  button:hover { filter: brightness(1.06); }
+  .foot { margin-top: 18px; color: var(--muted); font-size: 12px; text-align: center; }
+</style>
+</head>
+<body>
+  <main class="login-card">
+    <div class="brand"><h1>ARGUS</h1><span>admin sign in</span></div>
+    <div class="error" {{ERROR_HIDDEN}}>{{ERROR}}</div>
+    <form method="post" action="/login" autocomplete="on">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" value="{{USERNAME}}" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+      <label for="password">Password</label>
+      <input id="password" name="password" type="password" autocomplete="current-password" required>
+      <button type="submit">Sign in</button>
+    </form>
+    <div class="foot">ARGUS access control</div>
+  </main>
+</body>
+</html>

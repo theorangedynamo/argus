@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4 - 2026-12-18
+
+- Show 20 asterisks in notification credential fields when a secret is already configured.
+- Add optional admin login: turn it on in Setup → Access control, create an admin username and password with a live strength meter (Very weak / Weak / Good / Strong), and confirm the password twice. Minimum accepted strength is Good.
+- Protect the dashboard and APIs with a signed session cookie when login is enabled; add `/login`, logout, password change, turn-off, and login throttling. Login stays off by default.
+- Store the admin password as a salted scrypt hash in `data/auth.json` (mode 600); demo mode ignores login and stays read-only.
+
 ## 1.0.3 - 2026-12-18
 
 - Show the current ARGUS version in the dashboard header and check the latest GitHub release every 6 hours.

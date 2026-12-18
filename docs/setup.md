@@ -250,6 +250,17 @@ Open **Setup** in the dashboard. Status cards at the top show the active connect
 - **WAN exposure (Shodan)**: optional. When on, ARGUS asks Shodan's free InternetDB about the router's public WAN IP about once an hour (or when it changes) and shows open ports, hostnames and CVEs on Overview. Off by default.
 - **Skynet updates**: when on, ARGUS reads the version line of Skynet's `firewall.sh` on GitHub every 6 hours and shows an update indicator when a newer version exists. It does not install anything.
 
+### Access control (optional login)
+
+ARGUS has no login by default. To require a login, open **Setup → Access control**, turn on **Require login**, and create an admin username and password. Passwords are stored as a salted scrypt hash in `data/auth.json` (mode `600`) and are never shown again.
+
+- Minimum password strength is **Good**: 12 or more characters with at least three of lowercase, uppercase, numbers and punctuation. The form shows Very weak, Weak, Good or Strong as you type; Weak is not accepted.
+- Enter the password twice to enable.
+- When enabled, `/` redirects to `/login`, API calls require a signed session cookie (7 days), and Setup shows **Change password** and **Turn off login**.
+- Changing the password signs out existing sessions. Turning off login clears the saved credentials.
+- Demo mode ignores login and stays read-only.
+- Forgot the password? Stop ARGUS, delete `data/auth.json` on the host, and start it again. Login returns to off so you can create a new admin.
+
 The Setup tab's **Router setup** panel walks through the same one-time router steps as this guide. The **Troubleshooting** section below in this document covers common failure messages.
 
 ## 6. Pull mode (router → ARGUS over SSH)
@@ -505,7 +516,7 @@ Debug mode logs full tracebacks and returns stack traces in API errors. Leave it
 
 ## 12. Security checklist
 
-- Keep ARGUS on a trusted LAN or tailnet; there is no login.
+- Keep ARGUS on a trusted LAN or tailnet. Login protection is optional (Setup → Access control) and off by default.
 - Bind Docker's published port to a specific LAN IP where possible.
 - Protect the private SSH key: `chmod 600`, owned by UID 1000, never in git or `/data`.
 - Do not expose the router's SSH port or Skynet WebUI to the WAN.

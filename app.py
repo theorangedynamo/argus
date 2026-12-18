@@ -42,6 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import base64
 
+import auth as argus_auth
 from store import Store, day_floor, DAY, purge_before
 
 DATA = os.environ.get("DATA", "/data")
@@ -4704,6 +4705,52 @@ def get_insights(tab, from_ts, to_ts):
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
+LOGIN_FAILS = {}
+LOGIN_FAIL_LOCK = threading.Lock()
+LOGIN_MAX_FAILS = 5
+LOGIN_WINDOW = 600
+
+
+def _auth_on():
+    return not DEMO and argus_auth.is_enabled(DATA)
+
+
+def _login_blocked(ip):
+    now = time.time()
+    with LOGIN_FAIL_LOCK:
+        arr = [t for t in LOGIN_FAILS.get(ip, []) if now - t < LOGIN_WINDOW]
+        if arr:
+            LOGIN_FAILS[ip] = arr
+        else:
+            LOGIN_FAILS.pop(ip, None)
+        if len(arr) >= LOGIN_MAX_FAILS:
+            return True, max(1, int(LOGIN_WINDOW - (now - arr[0])))
+        return False, 0
+
+
+def _login_record_fail(ip):
+    now = time.time()
+    with LOGIN_FAIL_LOCK:
+        arr = [t for t in LOGIN_FAILS.get(ip, []) if now - t < LOGIN_WINDOW]
+        arr.append(now)
+        LOGIN_FAILS[ip] = arr[-LOGIN_MAX_FAILS:]
+
+
+def _login_clear(ip):
+    with LOGIN_FAIL_LOCK:
+        LOGIN_FAILS.pop(ip, None)
+
+
+def _login_page(error="", username="", status=200):
+    try:
+        html = open(os.path.join(HERE, "login.html"), encoding="utf-8").read()
+    except Exception:
+        html = "<!doctype html><title>ARGUS login</title><form method=post action=/login><input name=username><input name=password type=password><button>Sign in</button></form>"
+    html = html.replace("{{ERROR}}", html_lib.escape(str(error or "")))
+    html = html.replace("{{ERROR_HIDDEN}}", "" if error else "hidden")
+    html = html.replace("{{USERNAME}}", html_lib.escape(str(username or "")))
+    return status, html.encode("utf-8"), "text/html; charset=utf-8"
+
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
@@ -4780,6 +4827,90 @@ class Handler(BaseHTTPRequestHandler):
                 return _gate_cookie_ok(val)
         return not TURNSTILE_ENABLED
 
+    def _https_request(self):
+        proto = (self.headers.get("X-Forwarded-Proto") or "").strip().lower()
+        visitor = (self.headers.get("CF-Visitor") or "").lower()
+        return proto == "https" or "https" in visitor
+
+    def _session_cookie_val(self):
+        raw = self.headers.get("Cookie") or ""
+        for part in raw.split(";"):
+            name, sep, val = part.strip().partition("=")
+            if name == argus_auth.SESSION_COOKIE and sep:
+                return val.strip()
+        return ""
+
+    def _session_ok(self):
+        if not _auth_on():
+            return True
+        return argus_auth.verify_session(DATA, self._session_cookie_val())
+
+    def _session_cookie_header(self, value, max_age):
+        parts = ["%s=%s" % (argus_auth.SESSION_COOKIE, value), "Path=/", "HttpOnly",
+                 "SameSite=Strict", "Max-Age=%d" % int(max_age)]
+        if self._https_request():
+            parts.append("Secure")
+        return "; ".join(parts)
+
+    def _clear_session_cookie_header(self):
+        return self._session_cookie_header("", 0)
+
+    def _send_login(self, error="", username="", status=200):
+        code, body, ctype = _login_page(error, username, status)
+        self._send(code, body, ctype)
+
+    def _handle_login(self):
+        if not _auth_on():
+            self._redirect("/")
+            return
+        if self._session_ok():
+            self._redirect("/")
+            return
+        sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        origin = (self.headers.get("Origin") or "").strip()
+        # Referrer-Policy: no-referrer makes browsers send Origin: null on the
+        # same-origin login form POST; trust Sec-Fetch-Site same-origin/none then.
+        same_origin = self._same_origin_ok() or (origin.lower() == "null" and sfs in ("same-origin", "none"))
+        if (sfs and sfs not in ("same-origin", "none")) or not same_origin:
+            self._send_login("Cross-site request blocked.", "", 403)
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            n = 0
+        if n <= 0 or n > 16 * 1024:
+            self._send_login("Enter your username and password.", "", 400)
+            return
+        raw = self.rfile.read(n)
+        try:
+            form = urllib.parse.parse_qs(raw.decode("utf-8", "replace"))
+            username = (form.get("username") or [""])[0].strip()
+            password = (form.get("password") or [""])[0]
+        except Exception:
+            self._send_login("Enter your username and password.", "", 400)
+            return
+        ip, _peer = self._client_ips()
+        blocked, retry = _login_blocked(ip)
+        if blocked:
+            self._send_login("Too many sign-in attempts. Try again in %d minutes." % max(1, (retry + 59) // 60), username, 429)
+            return
+        if not username or not password:
+            self._send_login("Enter your username and password.", username, 400)
+            return
+        if not argus_auth.authenticate(DATA, username, password):
+            _login_record_fail(ip)
+            self._send_login("Incorrect username or password.", username, 401)
+            return
+        _login_clear(ip)
+        token = argus_auth.make_session(DATA, username)
+        self.send_response(303)
+        self.send_header("Location", "/")
+        self.send_header("Set-Cookie", self._session_cookie_header(token, argus_auth.SESSION_TTL))
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self._security_headers()
+        self.end_headers()
+
     def _send_gate(self, error="", status=403):
         self._send(status, _turnstile_gate_html(error).encode("utf-8"), "text/html; charset=utf-8")
 
@@ -4841,12 +4972,14 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         self.send_header("Content-Security-Policy", CSP_POLICY)
 
-    def _send(self, code, body: bytes, ctype):
+    def _send(self, code, body: bytes, ctype, extra_headers=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self._security_headers()
+        for hk, hv in (extra_headers or []):
+            self.send_header(hk, hv)
         self.end_headers()
         self.wfile.write(body)
 
@@ -4912,12 +5045,31 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._send_gate("", 403)
             return
+        if path == "/login":
+            if not _auth_on() or self._session_ok():
+                self._redirect("/")
+            else:
+                self._send_login("", "", 200)
+            return
+        if _auth_on() and path != "/healthz" and not self._session_ok():
+            if path.startswith("/api/"):
+                self._send(401, b'{"ok":false,"error":"login required"}', "application/json")
+            else:
+                self._redirect("/login")
+            return
         if path in ("/", "/index.html"):
             body = open(os.path.join(HERE, "index.html"), "rb").read()
             self._send(200, body, "text/html; charset=utf-8")
         elif path == "/world.js":
             body = open(os.path.join(HERE, "world.js"), "rb").read()
             self._send(200, body, "application/javascript; charset=utf-8")
+        elif path == "/api/auth":
+            enabled = _auth_on()
+            cfg = argus_auth.load(DATA)
+            self._send(200, json.dumps({"ok": True, "enabled": enabled,
+                                        "username": cfg.get("username", "") if enabled else "",
+                                        "logged_in": bool(self._session_ok()) if enabled else True,
+                                        "min_strength": argus_auth.MIN_STRENGTH}).encode(), "application/json")
         elif path == "/api/overview":
             try:
                 qs = urllib.parse.parse_qs(u.query)
@@ -5135,11 +5287,17 @@ class Handler(BaseHTTPRequestHandler):
         if DEMO:
             self._send(403, b'{"ok":false,"error":"demo mode is read-only"}', "application/json")
             return
+        if path == "/login":
+            self._handle_login()
+            return
         if path == "/api/push/ingest":
             self._handle_push_ingest()
             return
         if path == "/api/push/tailnet":
             self._handle_push_tailnet()
+            return
+        if _auth_on() and not self._session_ok():
+            self._send(401, b'{"ok":false,"error":"login required"}', "application/json")
             return
         if not self._require_json_post():
             return
@@ -5157,6 +5315,43 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("bad body")
         except Exception:
             self._send(400, b'{"ok":false,"error":"bad JSON body"}', "application/json")
+            return
+        if path == "/api/auth":
+            action = str(data.get("action") or "").strip()
+            if action == "enable":
+                if _auth_on():
+                    self._send(400, b'{"ok":false,"error":"Login is already enabled"}', "application/json")
+                    return
+                cfg, err = argus_auth.enable(DATA, data.get("username"), data.get("password"), data.get("confirm"))
+                if err:
+                    self._send(400, json.dumps({"ok": False, "error": err}).encode(), "application/json")
+                    return
+                self._send(200, json.dumps({"ok": True, "enabled": True, "username": cfg.get("username"),
+                                            "redirect": "/login"}).encode(), "application/json")
+                return
+            if action in ("disable", "change_password"):
+                if not _auth_on():
+                    self._send(400, b'{"ok":false,"error":"Login is not enabled"}', "application/json")
+                    return
+                if action == "disable":
+                    ok, err = argus_auth.disable(DATA, data.get("current_password"))
+                else:
+                    ok, err = argus_auth.change_password(DATA, data.get("current_password"),
+                                                         data.get("new_password"), data.get("confirm"))
+                if not ok:
+                    self._send(400, json.dumps({"ok": False, "error": err}).encode(), "application/json")
+                    return
+                payload = {"ok": True, "enabled": action != "disable"}
+                if action == "change_password":
+                    payload["redirect"] = "/login"
+                self._send(200, json.dumps(payload).encode(), "application/json",
+                           extra_headers=[("Set-Cookie", self._clear_session_cookie_header())])
+                return
+            self._send(400, b'{"ok":false,"error":"unknown auth action"}', "application/json")
+            return
+        if path == "/api/logout":
+            self._send(200, b'{"ok":true}', "application/json",
+                       extra_headers=[("Set-Cookie", self._clear_session_cookie_header())])
             return
         if path == "/api/alerts":
             patchd = data.get("config") if isinstance(data.get("config"), dict) else data
