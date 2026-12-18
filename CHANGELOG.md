@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.2 - 2026-12-18
+
+- Add `install.sh`, a one-line bare-metal installer for Raspberry Pi and other Linux servers.
+- Move ARGUS installation steps to the public setup page, including curl and Docker Compose methods.
+- Keep the in-app Setup tab focused on connecting ARGUS to the router.
+
 ## 1.0.1 - 2026-12-17
 
 - Keep maintainer credit and copyright on the `theorangedynamo` handle only.

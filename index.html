@@ -1020,9 +1020,9 @@
           <div class="fld pull-only"><label for="cf-user">SSH user</label>
             <input id="cf-user" type="text" placeholder="admin" autocomplete="off">
             <div class="hint">Your router login name (often admin).</div></div>
-          <div class="fld pull-only"><label for="cf-key">SSH private key path (inside the container)</label>
+          <div class="fld pull-only"><label for="cf-key">SSH private key path on the ARGUS host</label>
             <input id="cf-key" type="text" placeholder="configured — leave blank to keep" autocomplete="off">
-            <div class="hint">Type a new path to change the mounted private key; leave blank to keep the current key. Key details are never shown.</div></div>
+            <div class="hint">Type a new path to change the private key; leave blank to keep the current key. Key details are never shown.</div></div>
           <div class="fld pull-only"><label for="cf-skdir">Skynet folder (optional)</label>
             <input id="cf-skdir" type="text" placeholder="leave blank to auto-detect" autocomplete="off">
             <div class="hint">Where Skynet keeps history.db on the router. Blank = read skynetloc= from the router's firewall-start hook.</div></div>
@@ -1052,7 +1052,7 @@
         <div class="setup-result" id="setup-result"></div>
         <details class="installkey pull-only">
           <summary>Install a private key by pasting it (optional)</summary>
-          <div class="setup-warn">This page has no login. Anyone who can reach it on your LAN could install a key. Use this only on a trusted network, or mount the key file in Docker instead.</div>
+          <div class="setup-warn">This page has no login. Anyone who can reach it on your LAN could install a key. Use this only on a trusted network, or place the key file on the ARGUS host and set its path above.</div>
           <textarea id="setup-key-text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"></textarea>
           <div class="setup-actions"><button class="btn" id="setup-key-btn" type="button">Validate &amp; install key</button><span class="muted" id="setup-key-msg"></span></div>
         </details>
@@ -1133,7 +1133,7 @@
         <div class="ticker" style="margin-top:10px">Tailscale Serve — run on the same host as ARGUS (or replace 127.0.0.1 with the ARGUS host):</div>
         <div class="snipwrap"><button class="copybtn" type="button" data-copy="ts-serve">Copy</button><pre class="snip" id="ts-serve">tailscale serve --bg --https=443 http://127.0.0.1:8099</pre></div>
         <div class="ticker">Check with <code>tailscale serve status</code>. Serve adds <code>Tailscale-User-Login</code> for requests from your tailnet; ARGUS shows that viewer only when the request comes from loopback.</div>
-        <div class="ticker" style="margin-top:10px">Tailnet-only guard — add to the ARGUS container environment in compose:</div>
+        <div class="ticker" style="margin-top:10px">Tailnet-only guard — add to the ARGUS service environment in <code>/etc/argus/argus.env</code>:</div>
         <div class="snipwrap"><button class="copybtn" type="button" data-copy="ts-guard-snip">Copy</button><pre class="snip" id="ts-guard-snip">ARGUS_TAILNET_ONLY=1
 ARGUS_TAILNET_ALLOW=100.64.0.0/10,127.0.0.0/8
 ARGUS_TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12</pre></div>
@@ -1187,13 +1187,12 @@ ARGUS_TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12</pre></div>
             <p>Router WebUI → <b>Administration → System</b> → set <b>Enable SSH</b> to <b>LAN only</b> (not "LAN + WAN"), choose the SSH port (default 22). Note the router login name — it is the <b>SSH user</b> you will enter here (often <code>admin</code>).</p>
           </li>
           <li>
-            <h3>Create a key and authorize it on the router</h3>
-            <p>On the host that will run ARGUS, generate a dedicated key pair (no passphrase — the collector runs unattended):</p>
-            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s2">Copy</button><pre class="snip" id="s2">ssh-keygen -t ed25519 -f argus_key -N ""
-cat argus_key.pub</pre></div>
-            <p>Paste the <code>argus_key.pub</code> line into Router WebUI → <b>Administration → System → SSH Authentication Key</b>, then Apply. Keep <code>argus_key</code> private: mount it into the ARGUS container (step 5) or paste it into the box in the Configuration panel above.</p>
-            <p>Test it from the host before going further:</p>
-            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s3">Copy</button><pre class="snip" id="s3">ssh -i argus_key -p 22 admin@192.168.1.1 "nvram get productid; grep -o 'skynetloc=[^ ]*' /jffs/scripts/firewall-start"</pre></div>
+            <h3>Authorize ARGUS's SSH key on the router</h3>
+            <p>ARGUS needs a dedicated SSH key. The one-line installer created one at <code>/etc/argus/argus_key</code> and printed its public key; if you installed ARGUS another way, use the key path configured in the Configuration panel above. Show the public key on the ARGUS host:</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s2">Copy</button><pre class="snip" id="s2">sudo cat /etc/argus/argus_key.pub</pre></div>
+            <p>Paste that line into Router WebUI → <b>Administration → System → SSH Authentication Key</b>, then Apply.</p>
+            <p>Test it from the ARGUS host before going further (adjust the path if you used a different key):</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s3">Copy</button><pre class="snip" id="s3">ssh -i /etc/argus/argus_key -p 22 admin@192.168.1.1 "nvram get productid; grep -o 'skynetloc=[^ ]*' /jffs/scripts/firewall-start"</pre></div>
           </li>
           <li>
             <h3>Make sure Skynet is writing its block history</h3>
@@ -1203,35 +1202,8 @@ sh /jffs/scripts/firewall collect</pre></div>
             <p>Skynet lives in a folder on the USB drive, given by <code>skynetloc=</code> in <code>/jffs/scripts/firewall-start</code> (commonly <code>/tmp/mnt/&lt;USB&gt;/skynet</code>). It must contain <code>history.db</code>, <code>webui/settings.js</code> and <code>lists/</code>. <b>Leave "Skynet folder" blank and ARGUS finds it automatically</b> — set it manually only if the hook is missing.</p>
           </li>
           <li>
-            <h3>Run ARGUS on a host</h3>
-            <p>Any Linux box, VM or NAS with Docker and network access to the router. The Docker files are in the <code>docker/</code> folder of the ARGUS source. Example compose file:</p>
-            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s5">Copy</button><pre class="snip" id="s5">services:
-  argus:
-    build:
-      context: ..
-      dockerfile: docker/Dockerfile
-    container_name: argus
-    restart: unless-stopped
-    environment:
-      TZ: UTC
-      PORT: "8099"
-    volumes:
-      - ../data:/data
-      - ../argus_key:/ssh/argus_key:ro
-    ports:
-      - "8099:8099"</pre></div>
-            <p>Save as <code>docker/docker-compose.yml</code> inside the source folder, then from the source folder run <code>docker compose -f docker/docker-compose.yml up -d --build</code>. <code>../data</code> (the data folder at the source root) is created on first start and holds the database, settings and status.</p>
-          </li>
-          <li>
             <h3>Point ARGUS at the router</h3>
-            <p>Open <code>http://&lt;host&gt;:8099</code> → <b>Setup</b> tab. Fill in the router address, SSH port, SSH user and key path (<code>/ssh/argus_key</code> in the example), then press <b>Test connection</b>. A good result shows the router model, the Skynet folder and green ticks for <code>history.db</code>, <code>settings.js</code>, <code>lists</code> and <code>sqlite3</code>. Then press <b>Save &amp; apply</b>.</p>
-          </li>
-          <li>
-            <h3>Optional — give it a hostname</h3>
-            <p>Add a local DNS record pointing a name at the ARGUS host. If you put a reverse proxy in front (Caddy example below), remember ARGUS has <b>no login</b>: keep it on the LAN / tailnet only, or add basic auth at the proxy.</p>
-            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s6">Copy</button><pre class="snip" id="s6">argus.example.lan {
-    reverse_proxy 192.168.1.50:8099
-}</pre></div>
+            <p>Open the ARGUS dashboard (<code>http://&lt;host&gt;:8099</code>), go to the <b>Setup</b> tab and fill in the <b>Configuration</b> panel above: router address, SSH port, SSH user and key path created by your install (the one-line installer uses <code>/etc/argus/argus_key</code>). Press <b>Test connection</b>. A good result shows the router model, the Skynet folder and green ticks for <code>history.db</code>, <code>settings.js</code>, <code>lists</code> and <code>sqlite3</code>. Then press <b>Save &amp; apply</b>.</p>
           </li>
           <li>
             <h3>Verify</h3>
@@ -1240,7 +1212,6 @@ sh /jffs/scripts/firewall collect</pre></div>
         </ol>
       </div>
     </div>
-
     <div class="panel pull-only">
       <div class="head"><h2>Troubleshooting (SSH method)</h2></div>
       <div class="inner about">
@@ -1250,7 +1221,7 @@ sh /jffs/scripts/firewall collect</pre></div>
           <li><b>history.db not found</b> — Skynet is older than v9 or Packet Logging is off. Update Skynet (<code>firewall update</code>) and enable Packet Logging, then <code>firewall collect</code>.</li>
           <li><b>Skynet folder not found</b> — the USB drive is not mounted or Skynet sits under another label. Run <code>grep skynetloc= /jffs/scripts/firewall-start</code> on the router and enter the folder here.</li>
           <li><b>sqlite3 not found</b> — the router firmware lacks Skynet v9's native SQLite support; update Asuswrt-Merlin and Skynet.</li>
-          <li><b>Nothing updates</b> — check the Connection card above (it mirrors <code>data/status.json</code>), then container logs: <code>docker logs argus</code>.</li>
+          <li><b>Nothing updates</b> — check the Connection card above (it mirrors <code>data/status.json</code>), then service logs: <code>journalctl -u argus</code>.</li>
           <li><b>Other routers</b> — not supported. Skynet itself requires ASUS hardware with Asuswrt-Merlin (IPSet 6/7, USB storage, SSH); ARGUS is tightly coupled to Skynet's files (<code>history.db</code>, <code>webui/settings.js</code>, <code>lists/</code>) and the router's <code>nvram</code>.</li>
         </ul>
       </div>

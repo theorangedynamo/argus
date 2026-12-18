@@ -1,6 +1,6 @@
 # ARGUS setup and configuration
 
-This guide covers installing ARGUS with Docker, configuring every built-in feature, running it on your own host, and keeping it healthy. For a short first run, start with [Getting started](getting-started.md). For browser help, see [Web UI](webui.md). For problems, see [Troubleshooting](troubleshooting.md).
+This guide covers installing ARGUS on Linux, a Raspberry Pi or Docker, configuring every built-in feature, running it on your own host, and keeping it healthy. For the one-line bare-metal installer, see the [setup page](https://argus.labsmith.dev/setup.html). For a short first run, start with [Getting started](getting-started.md). For browser help, see [Web UI](webui.md). For problems, see [Troubleshooting](troubleshooting.md).
 
 ## 1. Requirements
 
@@ -8,8 +8,8 @@ This guide covers installing ARGUS with Docker, configuring every built-in featu
 |---|---|
 | Router | Supported ASUS router running Asuswrt-Merlin. Full list: [README → Supported routers](../README.md#supported-routers). |
 | Firewall data | Skynet v9 installed with Packet Logging enabled (`history.db`). Skynet needs IPSet 6 or 7, SSH access and a writable USB partition. |
-| Docker host | Linux host, VM or NAS with Docker Engine and Docker Compose v2. Port 8099 is published by default. |
-| Network | The Docker host can reach the router over SSH (pull mode) or the router can reach the Docker host over HTTP (push mode). Your browser can reach the ARGUS port. |
+| ARGUS host | Linux host, VM, NAS or Raspberry Pi with Python 3.10+ and `openssh-client` (bare metal), or Docker Engine and Docker Compose v2. Port 8099 is published by default. |
+| Network | The ARGUS host can reach the router over SSH (pull mode) or the router can reach the ARGUS host over HTTP (push mode). Your browser can reach the ARGUS port. |
 | Security | ARGUS has no login. Expose it only on your LAN or a private Tailscale tailnet. |
 
 ARGUS is read-only. It never writes to the router, changes Skynet rules, or edits router settings.
@@ -61,7 +61,19 @@ The Skynet folder usually lives on the USB drive under `/tmp/mnt/<label>/skynet`
 
 ARGUS reads the router's Tailscale client when it is installed. TAILMON is a community script that installs, configures and monitors Tailscale on Asuswrt-Merlin routers, including exit-node and subnet-route setups: <https://github.com/ViktorJp/TAILMON>. ARGUS does not require TAILMON.
 
-## 3. Docker compose guide
+## 3. Install ARGUS
+
+### One-line installer (Raspberry Pi or another Linux server)
+
+On a Raspberry Pi running Raspberry Pi OS, or another Linux server running Debian or Ubuntu with `systemd`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/theorangedynamo/argus/main/install.sh | sudo bash
+```
+
+The installer creates the `argus` user, installs to `/opt/argus`, keeps data in `/var/lib/argus`, creates `/etc/argus/argus_key`, installs a systemd unit and prints the router public key. It is safe to re-run; existing data and config are kept. It runs on Debian, Ubuntu and Raspberry Pi OS. Best Raspberry Pi configuration: Pi 4 or 5 with 4 GB+ RAM, 64-bit Raspberry Pi OS Bookworm, wired Ethernet and an SSD or USB 3 drive for `/var/lib/argus`; a Pi 3 works for smaller histories and a Pi Zero is not recommended for long-term retention.
+
+### Docker compose guide
 
 ### Folder layout
 

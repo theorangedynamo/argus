@@ -291,7 +291,17 @@ For a safe dev copy, `docker/docker-compose.dev.yml` runs the same image on port
 not a live file copy) and `config.json` if you want real data to test against; otherwise it starts
 empty. Changes can be tested there before rebuilding the production stack.
 
-### Deploy
+### Raspberry Pi or another Linux server
+
+On a Raspberry Pi running Raspberry Pi OS, or another Linux server running Debian or Ubuntu with `systemd`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/theorangedynamo/argus/main/install.sh | sudo bash
+```
+
+The installer installs missing Python and OpenSSH dependencies, downloads the latest release to `/opt/argus`, creates the `argus` user and `/var/lib/argus`, generates `/etc/argus/argus_key`, installs a systemd service and prints the router public key to authorize. It runs on Debian, Ubuntu and Raspberry Pi OS; for a Raspberry Pi, use a Pi 4 or 5 with 4 GB+ RAM, 64-bit Raspberry Pi OS Bookworm, wired Ethernet, and an SSD or USB 3 drive for `/var/lib/argus` (Pi 3 works for smaller histories; Pi Zero is not recommended for long-term retention). See the [setup page](https://argus.labsmith.dev/setup.html) for the full bare-metal and Docker walkthrough, including a sample Compose file.
+
+### Docker deploy
 
 Any Linux host with Docker and network access to the router. From the source folder:
 

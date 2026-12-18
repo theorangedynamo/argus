@@ -1,8 +1,8 @@
 # Getting started with ARGUS
 
-ARGUS is a self-hosted dashboard for ASUS routers running **Asuswrt-Merlin** with the **Skynet v9** firewall add-on. It reads Skynet's local history and keeps a long-term, searchable copy on your own Docker host. It is read-only: it never changes router rules, Skynet settings or firewall state.
+ARGUS is a self-hosted dashboard for ASUS routers running **Asuswrt-Merlin** with the **Skynet v9** firewall add-on. It reads Skynet's local history and keeps a long-term, searchable copy on your own Linux or Docker host. It is read-only: it never changes router rules, Skynet settings or firewall state.
 
-This guide takes you from a supported router to a running dashboard. For every configuration option, see [Setup](setup.md). For the screens, see [Web UI](webui.md). If something goes wrong, see [Troubleshooting](troubleshooting.md).
+This guide takes you from a supported router to a running dashboard using Docker. For the one-line bare-metal or Raspberry Pi installer, see the [setup page](https://argus.labsmith.dev/setup.html). For every configuration option, see [Setup](setup.md). For the screens, see [Web UI](webui.md). If something goes wrong, see [Troubleshooting](troubleshooting.md).
 
 ## What you need
 
@@ -10,8 +10,8 @@ This guide takes you from a supported router to a running dashboard. For every c
 - **Skynet v9** installed on the router, with **Packet Logging** enabled so Skynet writes `history.db`.
 - A writable USB drive on the router for Skynet's data.
 - SSH access to the router for the initial setup.
-- A Linux host, VM or NAS with **Docker Engine** and **Docker Compose v2** (`docker compose version` works).
-- Network access from the Docker host to the router's SSH port (usually 22) and from your browser to the ARGUS port (default **8099**).
+- A Linux host, VM, NAS or Raspberry Pi with Python 3.10+ and `openssh-client` (one-line installer), or **Docker Engine** with **Docker Compose v2** (`docker compose version` works).
+- Network access from the ARGUS host to the router's SSH port (usually 22) and from your browser to the ARGUS port (default **8099**).
 
 ARGUS has **no login**. Keep it on your LAN or a private Tailscale tailnet. Do not publish it on the public internet.
 
@@ -27,7 +27,7 @@ The full supported-router table, matching Asuswrt-Merlin and Skynet requirements
    sh /jffs/scripts/firewall collect
    ```
 
-3. **Create a dedicated SSH key on the Docker host.** ARGUS needs a key it can use unattended, so leave the passphrase empty:
+3. **Create a dedicated SSH key on the ARGUS host.** ARGUS needs a key it can use unattended, so leave the passphrase empty:
 
    ```sh
    mkdir -p /srv/argus/ssh
@@ -37,7 +37,7 @@ The full supported-router table, matching Asuswrt-Merlin and Skynet requirements
 
 4. **Authorize the public key on the router.** Copy the contents of `argus_key.pub` into **Router WebUI → Administration → System → SSH Authentication Key**, then apply. Keep `argus_key` private and never commit it.
 
-5. **Test the connection from the Docker host:**
+5. **Test the connection from the ARGUS host:**
 
    ```sh
    ssh -i /srv/argus/ssh/argus_key admin@192.168.1.1 \
@@ -46,7 +46,7 @@ The full supported-router table, matching Asuswrt-Merlin and Skynet requirements
 
    Replace `admin` and `192.168.1.1` with your router login and address. You should see the router model and the Skynet folder path.
 
-## Step 2: get ARGUS onto the Docker host
+## Step 2: get ARGUS onto the host
 
 Clone the repository (or copy the source folder) to the Docker host, for example `/srv/argus`:
 
