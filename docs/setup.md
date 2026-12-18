@@ -73,6 +73,8 @@ curl -fsSL https://raw.githubusercontent.com/theorangedynamo/argus/main/install.
 
 The installer creates the `argus` user, installs to `/opt/argus`, keeps data in `/var/lib/argus`, creates `/etc/argus/argus_key`, installs a systemd unit and prints the router public key. It is safe to re-run; existing data and config are kept. It runs on Debian, Ubuntu and Raspberry Pi OS. Best Raspberry Pi configuration: Pi 4 or 5 with 4 GB+ RAM, 64-bit Raspberry Pi OS Bookworm, wired Ethernet and an SSD or USB 3 drive for `/var/lib/argus`; a Pi 3 works for smaller histories and a Pi Zero is not recommended for long-term retention.
 
+**Already running a Raspberry Pi?** ARGUS can live happily alongside projects like Pi-hole on the same device with a minimal install footprint: it adds only a small Python service, its own user and a local SQLite database, and does not change Pi-hole or DNS settings. Check storage first: firewall history is stored locally, and long retention needs an SSD or USB drive with enough free space. Pi 4 or 5 with 4 GB+ RAM and 64-bit Raspberry Pi OS is recommended; a Pi 3 works for smaller histories.
+
 ### Docker compose guide
 
 ### Folder layout
