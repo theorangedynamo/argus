@@ -2,7 +2,7 @@
 
 ARGUS is a self-hosted dashboard for ASUS routers running **Asuswrt-Merlin** with the **Skynet v9** firewall add-on. It reads Skynet's local history and keeps a long-term, searchable copy on your own Linux or Docker host. It is read-only: it never changes router rules, Skynet settings or firewall state.
 
-This guide takes you from a supported router to a running dashboard using Docker. For the one-line bare-metal or Raspberry Pi installer, see the [setup page](https://argus.labsmith.dev/setup.html). For every configuration option, see [Setup](setup.md). For the screens, see [Web UI](webui.md). If something goes wrong, see [Troubleshooting](troubleshooting.md).
+This guide takes you from a supported router to a running dashboard using Docker. For the one-line bare-metal or Raspberry Pi installer, see the [setup page](https://argus.labsmith.dev/setup). For every configuration option, see [Setup](setup.md). For the screens, see [Web UI](webui.md). If something goes wrong, see [Troubleshooting](troubleshooting.md).
 
 ## What you need
 

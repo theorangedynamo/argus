@@ -1,6 +1,6 @@
 # ARGUS setup and configuration
 
-This guide covers installing ARGUS on Linux, a Raspberry Pi or Docker, configuring every built-in feature, running it on your own host, and keeping it healthy. For the one-line bare-metal installer, see the [setup page](https://argus.labsmith.dev/setup.html). For a short first run, start with [Getting started](getting-started.md). For browser help, see [Web UI](webui.md). For problems, see [Troubleshooting](troubleshooting.md).
+This guide covers installing ARGUS on Linux, a Raspberry Pi or Docker, configuring every built-in feature, running it on your own host, and keeping it healthy. For the one-line bare-metal installer, see the [setup page](https://argus.labsmith.dev/setup). For a short first run, start with [Getting started](getting-started.md). For browser help, see [Web UI](webui.md). For problems, see [Troubleshooting](troubleshooting.md).
 
 ## 1. Requirements
 
