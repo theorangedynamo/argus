@@ -140,7 +140,7 @@ prepare_source() {
     src="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
     [[ -n "$src" ]] || die "downloaded archive did not contain a source directory"
   fi
-  for f in app.py store.py index.html world.js tools; do
+  for f in app.py store.py index.html world.js VERSION tools; do
     [[ -e "$src/$f" ]] || die "source is missing $f"
   done
   SRC="$src"
@@ -158,7 +158,7 @@ if [[ "$SKIP_USER" == 0 ]]; then
 fi
 
 mkdir -p "$PREFIX" "$DATA" "$ETC"
-cp "$SRC/app.py" "$SRC/store.py" "$SRC/index.html" "$SRC/world.js" "$PREFIX/"
+cp "$SRC/app.py" "$SRC/store.py" "$SRC/index.html" "$SRC/world.js" "$SRC/VERSION" "$PREFIX/"
 rm -rf "$PREFIX/tools"
 cp -a "$SRC/tools" "$PREFIX/tools"
 chmod -R a+rX "$PREFIX"

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3 - 2026-12-18
+
+- Show the current ARGUS version in the dashboard header and check the latest GitHub release every 6 hours.
+- Show a yellow exclamation when a newer release exists; clicking it opens the Setup tab at "Updating? Run this."
+- Add update instructions for the one-line installer and Docker Compose.
+
 ## 1.0.2 - 2026-12-18
 
 - Add `install.sh`, a one-line bare-metal installer for Raspberry Pi and other Linux servers.

@@ -75,6 +75,24 @@ The installer creates the `argus` user, installs to `/opt/argus`, keeps data in 
 
 **Already running a Raspberry Pi?** ARGUS can live happily alongside projects like Pi-hole on the same device with a minimal install footprint: it adds only a small Python service, its own user and a local SQLite database, and does not change Pi-hole or DNS settings. Check storage first: firewall history is stored locally, and long retention needs an SSD or USB drive with enough free space. Pi 4 or 5 with 4 GB+ RAM and 64-bit Raspberry Pi OS is recommended; a Pi 3 works for smaller histories.
 
+### Updating ARGUS
+
+ARGUS shows its current version in the dashboard header and checks the latest GitHub release every 6 hours. When a newer release exists, a yellow exclamation appears next to the version. Click it to open the **Setup** tab at **Updating? Run this.**
+
+**One-line installer (Raspberry Pi or Linux):** re-run the installer. It keeps your data, config and SSH key:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/theorangedynamo/argus/main/install.sh | sudo bash
+```
+
+**Docker Compose:** pull the latest source and rebuild:
+
+```sh
+cd /srv/argus
+sudo git pull
+sudo docker compose -f docker/docker-compose.yml up -d --build
+```
+
 ### Docker compose guide
 
 ### Folder layout

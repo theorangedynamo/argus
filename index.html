@@ -86,6 +86,9 @@
   .pill.stale { color: var(--badText); border-color: var(--badLine); background: var(--badBg); }
   .pill.update { color: var(--warnText); border-color: var(--warnLine); background: var(--warnBg); display: flex; align-items: center; gap: 6px; font-weight: 700; }
   .pill.update .dot { background: var(--orange); box-shadow: 0 0 6px var(--orange); }
+  .pill.version { font-weight: 700; letter-spacing: .4px; }
+  .pill.argus-update { width: 28px; height: 28px; padding: 0; border-radius: 50%; justify-content: center; cursor: pointer; font: inherit; font-size: 15px; font-weight: 900; }
+  .pill.argus-update:hover { filter: brightness(1.16); }
   .pill.viewer { color: var(--accentText); border-color: var(--accentLine); background: var(--accentBg); letter-spacing: .2px; text-transform: none; max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .demo-banner { display: flex; align-items: flex-start; gap: 9px; background: var(--warnBg); border: 1px solid var(--warnLine); color: var(--warnText);
                  border-radius: 5px; padding: 9px 12px; margin-bottom: 12px; font-size: 12.8px; line-height: 1.5; }
@@ -520,6 +523,8 @@
       <div class="collab">Firewall analytics for <b>ASUS routers</b></div>
     </div>
     <div class="hero-right">
+      <div class="pill version" id="pill-version" title="Current ARGUS version">ARGUS</div>
+      <button type="button" class="pill update argus-update" id="pill-argus-update" hidden title="A newer ARGUS version is available — click for update steps" aria-label="ARGUS update available">!</button>
       <div class="pill update" id="pill-update" hidden title="A newer Skynet version is available — see Overview"><span class="dot"></span><span>UPDATE</span></div>
       <div class="pill viewer" id="pill-viewer" hidden title="Who ARGUS sees as the current viewer"><span id="viewer-txt"></span></div>
       <div class="themepick" role="group" aria-label="Color theme">
@@ -1056,6 +1061,20 @@
           <textarea id="setup-key-text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"></textarea>
           <div class="setup-actions"><button class="btn" id="setup-key-btn" type="button">Validate &amp; install key</button><span class="muted" id="setup-key-msg"></span></div>
         </details>
+      </div>
+    </div>
+
+    <div class="panel" id="setup-update">
+      <div class="head"><h2>Updating? Run this.</h2><span class="meta" id="setup-update-meta">checking version…</span></div>
+      <div class="inner">
+        <div class="ticker" id="setup-update-note">ARGUS checks GitHub for a newer release every 6 hours. Your data, config and SSH key are kept when you update.</div>
+        <div class="ticker" style="margin-top:10px"><b>Raspberry Pi / Linux one-line installer</b> — re-run the installer:</div>
+        <div class="snipwrap"><button class="copybtn" type="button" data-copy="upd-curl">Copy</button><pre class="snip" id="upd-curl">curl -fsSL https://raw.githubusercontent.com/theorangedynamo/argus/main/install.sh | sudo bash</pre></div>
+        <div class="ticker" style="margin-top:12px"><b>Docker Compose</b> — pull the latest source and rebuild:</div>
+        <div class="snipwrap"><button class="copybtn" type="button" data-copy="upd-docker">Copy</button><pre class="snip" id="upd-docker">cd /srv/argus
+sudo git pull
+sudo docker compose -f docker/docker-compose.yml up -d --build</pre></div>
+        <div class="ticker" style="margin-top:10px">The installer and Docker rebuild keep <code>/var/lib/argus</code> (or <code>data/</code>), your config and your SSH key. Reload the dashboard after the service restarts to check the version.</div>
       </div>
     </div>
 
@@ -1888,11 +1907,46 @@ function renderSkynetUpdate(u) {
     'Update on your router (ARGUS is read-only): <code class="ub-cmd">sh /jffs/scripts/firewall update</code> or Skynet WebUI → Updates.' +
     '<div class="ub-links">Checked ' + esc(when) + ' · source: ' + esc(u.source || "GitHub · IPSet_ASUS") + ' · ARGUS checks every ' + Math.round((u.interval || 21600) / 3600) + ' h</div></div>';
 }
+function renderArgusUpdate(u) {
+  const cur = (u && u.current) || "unknown";
+  const latest = (u && u.latest) || "";
+  const up = !!(u && u.update_available);
+  const ver = $("pill-version"), btn = $("pill-argus-update");
+  if (ver) {
+    ver.textContent = cur === "dev" ? "ARGUS dev" : "ARGUS v" + cur;
+    ver.title = "Current ARGUS version: " + (cur === "dev" ? cur : "v" + cur) + (up && latest ? " — latest v" + latest : "");
+  }
+  if (btn) {
+    btn.hidden = !up;
+    btn.title = up && latest ? "ARGUS v" + latest + " is available — click for update steps" : "";
+  }
+  const meta = $("setup-update-meta"), note = $("setup-update-note");
+  if (meta) {
+    if (up && latest) meta.textContent = "current v" + cur + " → latest v" + latest;
+    else if (u && u.ok === false) meta.textContent = "current v" + cur + " · check failed";
+    else meta.textContent = "current v" + cur;
+  }
+  if (note) {
+    if (up && latest) note.innerHTML = "<b>ARGUS v" + esc(latest) + " is available.</b> Update with one of the methods below.";
+    else note.textContent = "ARGUS checks GitHub for a newer release every 6 hours. Your data, config and SSH key are kept when you update.";
+  }
+}
+function openSetupUpdate() {
+  const b = document.querySelector('#tabs button[data-tab="setup"]');
+  if (b) b.click();
+  setTimeout(() => {
+    const el = $("setup-update");
+    if (!el) return;
+    const y = el.getBoundingClientRect().top + window.scrollY - 20;
+    window.scrollTo(0, y);
+  }, 120);
+}
 async function loadUpdateBadge() {
   try {
     const r = await fetch("/api/config", {cache: "no-store"});
     const d = await r.json();
     if (d.skynet_update) renderSkynetUpdate(d.skynet_update);
+    renderArgusUpdate(d.argus_update || {current: d.argus_version});
   } catch (e) {}
 }
 
@@ -2882,6 +2936,7 @@ async function loadSetup(force) {
     renderSetupTailnet();
     if (setupData.viewer) renderViewer(setupData.viewer);
     if (setupData.skynet_update) renderSkynetUpdate(setupData.skynet_update);
+    renderArgusUpdate(setupData.argus_update || {current: setupData.argus_version});
     if (setupData.status && typeof setOnline === "function") setOnline(setupData.status);
     applyDemoMode();
   } catch (e) {
@@ -3059,6 +3114,7 @@ $("drawer-close").addEventListener("click", closeDrawer);
 $("drawer-bg").addEventListener("click", closeDrawer);
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
 document.querySelectorAll("[data-theme-set]").forEach(b => b.addEventListener("click", () => applyTheme(b.dataset.themeSet, true)));
+if ($("pill-argus-update")) $("pill-argus-update").addEventListener("click", openSetupUpdate);
 applyTheme(document.documentElement.dataset.theme === "light" ? "light" : "dark", false);
 
 

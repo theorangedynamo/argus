@@ -6,7 +6,7 @@ RUN apt-get update \
  && useradd -u 1000 -m -s /usr/sbin/nologin appuser
 
 WORKDIR /app
-COPY app.py store.py index.html world.js ./
+COPY app.py store.py index.html world.js VERSION ./
 COPY tools/ ./tools/
 
 EXPOSE 8099

@@ -47,6 +47,19 @@ from store import Store, day_floor, DAY, purge_before
 DATA = os.environ.get("DATA", "/data")
 if DATA.rstrip("/") != "/data":
     DATA = DATA.rstrip("/")
+
+
+def _read_argus_version():
+    v = os.environ.get("ARGUS_VERSION", "").strip()
+    if not v:
+        try:
+            v = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "VERSION"), encoding="utf-8").read().strip()
+        except Exception:
+            v = ""
+    return v.lstrip("vV") or "dev"
+
+
+APP_VERSION = _read_argus_version()
 DB_PATH = os.path.join(DATA, "history.db")
 DEV_PATH = os.path.join(DATA, "devices.txt")
 LISTS_DIR = os.path.join(DATA, "lists")
@@ -80,6 +93,10 @@ SHODAN_JSON = os.path.join(DATA, "shodan.json")
 EXTRAS_JSON = os.path.join(DATA, "router_extras.json")
 SHODAN_INTERVAL = int(os.environ.get("SHODAN_INTERVAL", "3600"))
 SKYNET_UPDATE_JSON = os.path.join(DATA, "skynet_update.json")
+ARGUS_UPDATE_JSON = os.path.join(DATA, "argus_update.json")
+ARGUS_UPDATE_INTERVAL = int(os.environ.get("ARGUS_UPDATE_INTERVAL", str(6 * 3600)))
+ARGUS_UPDATE_CHECK = os.environ.get("ARGUS_UPDATE_CHECK", "1").strip().lower() not in ("0", "false", "no", "off")
+ARGUS_UPDATE_URL = os.environ.get("ARGUS_UPDATE_URL", "https://api.github.com/repos/theorangedynamo/argus/releases/latest")
 SKYNET_UPSTREAM_URL = "https://raw.githubusercontent.com/Adamm00/IPSet_ASUS/master/firewall.sh"
 SKYNET_UPDATE_INTERVAL = int(os.environ.get("SKYNET_UPDATE_INTERVAL", "21600"))
 PUSH_ARM = os.path.join(DATA, "push_arm.json")
@@ -827,6 +844,67 @@ def skynet_update_info():
         "error": res.get("error"),
         "interval": SKYNET_UPDATE_INTERVAL,
         "source": "raw.githubusercontent.com/Adamm00/IPSet_ASUS",
+    }
+
+
+def read_argus_update():
+    try:
+        d = json.load(open(ARGUS_UPDATE_JSON))
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
+def fetch_argus_latest():
+    req = urllib.request.Request(ARGUS_UPDATE_URL,
+        headers={"User-Agent": "ARGUS/" + APP_VERSION, "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = json.loads(r.read(65536).decode("utf-8", "replace"))
+    tag = str(data.get("tag_name") or "").strip().lstrip("vV")
+    if not tag:
+        raise ValueError("no release tag_name in GitHub response")
+    return tag, str(data.get("html_url") or ""), str(data.get("published_at") or "")
+
+
+def maybe_argus_update_check(force=False, now=None):
+    """Fetch the latest ARGUS release from GitHub every 6h and compare with APP_VERSION."""
+    if not ARGUS_UPDATE_CHECK:
+        return read_argus_update()
+    now = int(now or time.time())
+    prev = read_argus_update()
+    if not force and prev and prev.get("checked_at"):
+        retry = 900 if prev.get("ok") is False else ARGUS_UPDATE_INTERVAL
+        if now - int(prev.get("checked_at") or 0) < retry:
+            return prev
+    try:
+        latest, url, published = fetch_argus_latest()
+        res = {"checked_at": now, "ok": True, "current": APP_VERSION, "latest": latest,
+               "url": url, "latest_date": published, "error": None,
+               "update_available": bool(latest and _ver_tuple(latest) > _ver_tuple(APP_VERSION))}
+    except Exception as e:
+        res = dict(prev or {"current": APP_VERSION, "latest": "", "url": "", "latest_date": "", "update_available": False})
+        res.update({"checked_at": now, "ok": False, "error": str(e)[:200], "current": APP_VERSION})
+    try:
+        atomic_write(ARGUS_UPDATE_JSON, json.dumps(res).encode())
+    except Exception:
+        pass
+    return res
+
+
+def argus_update_info():
+    res = read_argus_update() or {}
+    latest = str(res.get("latest") or "").strip().lstrip("vV")
+    return {
+        "enabled": bool(ARGUS_UPDATE_CHECK),
+        "current": APP_VERSION,
+        "latest": latest,
+        "update_available": bool(latest and _ver_tuple(latest) > _ver_tuple(APP_VERSION)),
+        "checked_at": res.get("checked_at"),
+        "ok": res.get("ok"),
+        "error": res.get("error"),
+        "url": res.get("url") or "https://github.com/theorangedynamo/argus/releases",
+        "interval": ARGUS_UPDATE_INTERVAL,
+        "source": "github.com/theorangedynamo/argus",
     }
 
 
@@ -1615,6 +1693,7 @@ def config_payload():
     return {"demo": DEMO, "config": c, "key": key_info(full["ssh_key"]), "skynet_dir_runtime": SKYNET_DIR,
             "status": status, "router": router, "storage": storage_info(), "push": push_info(),
             "router_history": router_history_info(), "shodan": shodan_info(), "skynet_update": skynet_update_info(),
+            "argus_version": APP_VERSION, "argus_update": argus_update_info(),
             "tailnet": tailnet_summary(), "guard": tailnet_guard_info()}
 
 
@@ -3573,6 +3652,10 @@ def collect_loop():
                 maybe_skynet_update_check()
             except Exception:
                 pass
+            try:
+                maybe_argus_update_check()
+            except Exception:
+                pass
             collect_router_extras(status)
             try:
                 atomic_write(STATUS, json.dumps(status).encode())
@@ -3650,6 +3733,10 @@ def collect_loop():
             pass
         try:
             maybe_skynet_update_check()
+        except Exception:
+            pass
+        try:
+            maybe_argus_update_check()
         except Exception:
             pass
         collect_router_extras(status)
@@ -5229,6 +5316,8 @@ if __name__ == "__main__":
     threading.Thread(target=collect_loop, daemon=True).start()
     if not DEMO:
         threading.Thread(target=maybe_skynet_update_check, daemon=True).start()
+    if ARGUS_UPDATE_CHECK:
+        threading.Thread(target=maybe_argus_update_check, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"ARGUS listening on :{PORT}" + (" (debug mode: ARGUS_DEBUG on)" if DEBUG else ""), flush=True)
     srv.serve_forever()
