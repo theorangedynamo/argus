@@ -142,6 +142,9 @@
   .rcard.wan { flex: 2 1 340px; }
   .updgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
   @media (max-width: 1100px) { .updgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .postgrid.credits-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  @media (max-width: 1100px) { .postgrid.credits-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .postgrid.credits-grid { grid-template-columns: 1fr; } }
   .updcard { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 12px 13px; display: flex; flex-direction: column; gap: 8px; }
   .updcard.stale { border-color: var(--warnLine); background: linear-gradient(180deg, var(--warnBg), var(--panel2) 70%); }
   .updhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
@@ -156,6 +159,10 @@
   .updmeta { color: var(--muted); font-size: 11.5px; line-height: 1.5; flex: 1; overflow-wrap: anywhere; }
   .updlink { font-size: 12.5px; font-weight: 600; color: var(--accentText); text-decoration: none; }
   .updlink:hover { text-decoration: underline; }
+  .dns-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+  .dns-controls input, .dns-controls select { background: var(--inputBg); color: var(--text); border: 1px solid var(--line2); border-radius: 4px; padding: 6px 8px; font: inherit; font-size: 12.5px; }
+  .dns-controls input { min-width: 210px; flex: 1 1 210px; }
+  .dns-empty { color: var(--muted); font-size: 13px; padding: 6px 0; }
   .wans { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 4px; }
   .wanblk { flex: 1 1 240px; min-width: 220px; }
   .wanline { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
@@ -574,6 +581,7 @@
     <button data-tab="activity">Activity</button>
     <button data-tab="iot">IoT</button>
     <button data-tab="protection">Protection</button>
+    <button data-tab="dns">DNS</button>
     <button data-tab="apps">Apps</button>
     <button data-tab="clients">Clients<span class="tabdot" id="tabdot-clients" hidden></span></button>
     <button data-tab="events">Events</button>
@@ -908,6 +916,32 @@
     </div>
   </div>
 
+  <!-- ============================ DNS (AdGuard Home; Pi-hole/Diversion planned) ============================ -->
+  <div class="tabpane" id="pane-dns">
+    <div class="panel">
+      <div class="head"><h2>DNS filtering — what is being blocked</h2><span class="meta" id="dns-meta">–</span></div>
+      <div class="inner">
+        <div class="rstrip" id="dns-providers"></div>
+        <div class="ubar" id="dns-disabled" hidden></div>
+        <div id="dns-body">
+          <div class="cards" id="dns-cards"></div>
+          <div class="grid3" style="margin-top:10px">
+            <div><div class="ticker">Top blocked domains</div><div class="bars" id="dns-blocked"></div></div>
+            <div><div class="ticker">Top clients</div><div class="bars" id="dns-clients"></div></div>
+            <div><div class="ticker">Blocked by filter / reason</div><div class="bars" id="dns-filters"></div></div>
+          </div>
+          <div class="dns-controls" style="margin-top:14px">
+            <input id="dns-search" type="search" placeholder="Search domain, client or rule" autocomplete="off">
+            <select id="dns-verdict"><option value="">All stored verdicts</option><option value="blocked">Blocked</option><option value="rewrite">Rewrite</option><option value="allowed">Allowed</option></select>
+            <button class="btn" id="dns-refresh" type="button">Refresh</button>
+          </div>
+          <div class="scroll" style="max-height:420px"><table><thead><tr><th>time</th><th>device</th><th>domain</th><th>type</th><th>verdict</th><th>filter / rule</th><th>answer</th></tr></thead><tbody id="dns-rows"></tbody></table></div>
+          <div class="ticker" id="dns-foot"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- ============================ APPS (DPI) ============================ -->
   <div class="tabpane" id="pane-apps">
     <div class="panel">
@@ -1099,6 +1133,46 @@
           <textarea id="setup-key-text" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;...&#10;-----END OPENSSH PRIVATE KEY-----"></textarea>
           <div class="setup-actions"><button class="btn" id="setup-key-btn" type="button">Validate &amp; install key</button><span class="muted" id="setup-key-msg"></span></div>
         </details>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-dns">
+      <div class="head"><h2>DNS filtering</h2><span class="meta">AdGuard Home live · Pi-hole &amp; Diversion coming soon</span></div>
+      <div class="inner">
+        <div class="ticker" style="margin:0 0 10px">ARGUS polls an existing DNS filter read-only. It never changes filters or block rules. The query log contains browsing history — keep ARGUS on your LAN or private tailnet.</div>
+        <div class="setup-grid">
+          <div class="fld"><label for="dns-provider">Provider</label>
+            <select id="dns-provider">
+              <option value="adguard">AdGuard Home</option>
+              <option value="pihole" disabled>Pi-hole — coming soon</option>
+              <option value="diversion" disabled>Diversion — coming soon</option>
+            </select>
+            <div class="hint">Only one DNS source can be enabled at a time. Pi-hole and Diversion adapters are planned.</div></div>
+          <div class="fld"><label for="dns-url">AdGuard Home URL</label>
+            <input id="dns-url" type="text" placeholder="http://192.168.1.30:3001" autocomplete="off">
+            <div class="hint">Base URL of the primary AdGuard Home admin interface (usually port 3001).</div></div>
+          <div class="fld"><label for="dns-user">Username</label>
+            <input id="dns-user" type="text" placeholder="admin" autocomplete="off"></div>
+          <div class="fld"><label for="dns-pass">Password</label>
+            <input id="dns-pass" type="password" placeholder="not set" autocomplete="new-password">
+            <div class="hint">Write-only: leave blank to keep the saved password. It is never shown again.</div></div>
+          <div class="fld"><label for="dns-poll">Poll interval (seconds)</label>
+            <input id="dns-poll" type="number" min="15" max="3600" placeholder="60">
+            <div class="hint">How often ARGUS reads AdGuard's query log (15–3600 s).</div></div>
+          <div class="fld"><label for="dns-ret">Raw query retention (days)</label>
+            <input id="dns-ret" type="number" min="1" max="3650" placeholder="90">
+            <div class="hint">How long normalized DNS query events stay in data/dns.db (1–3650 days).</div></div>
+          <div class="fld"><label for="dns-storeallowed">Store allowed queries</label>
+            <label class="chkline"><input id="dns-storeallowed" type="checkbox"> Store allowed queries as well as blocked and rewrite events</label>
+            <div class="hint">Off by default to keep the local database small; AdGuard's own stats still provide top queried domains and totals.</div></div>
+          <div class="fld"><label for="dns-enabled">State</label>
+            <label class="chkline"><input id="dns-enabled" type="checkbox"> Enable DNS query polling</label></div>
+        </div>
+        <div class="setup-actions">
+          <button class="btn" id="dns-test-btn" type="button">Test connection</button>
+          <button class="btn primary" id="dns-save-btn" type="button">Save DNS settings</button>
+        </div>
+        <div class="setup-result" id="dns-result"></div>
       </div>
     </div>
 
@@ -1517,7 +1591,7 @@ instead of days and shown from any device on your LAN or tailnet.</p>
           <div class="fnode">
             <svg viewBox="0 0 32 32" fill="none" stroke="#ffa23a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="26" height="17" rx="2"/><path d="M11 28h10M16 21v7M7 9h10M7 13h16"/></svg>
             <div class="fk">THIS PAGE</div>
-            <div class="fv">Overview · Traffic · Attackers · Lists &amp; Rules · Activity · IoT · Protection · Apps · Clients · Events · Tailnet · Investigate</div>
+            <div class="fv">Overview · Traffic · Attackers · Lists &amp; Rules · Activity · IoT · Protection · DNS · Apps · Clients · Events · Tailnet · Investigate</div>
           </div>
         </div>
         <div class="ticker" style="margin-top:12px">One method is active at a time. In both, Skynet's lists sync every 30 minutes when changed, country zones refresh weekly, and this page polls ARGUS's API every 30 s.</div>
@@ -1542,7 +1616,7 @@ instead of days and shown from any device on your LAN or tailnet.</p>
       <div class="head"><h2><svg class="sec-ico" viewBox="0 0 24 24" fill="none" stroke="#7fb8d9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-5"/></svg>Credits &amp; acknowledgements</h2><span class="meta">credit where credit is due</span></div>
       <div class="inner about">
         <p class="about-lead" style="margin:0 0 12px">ARGUS is a window, not the wall. The firmware, the firewall and the protection engines that do the real work are built and maintained by other people. This dashboard is read only.</p>
-        <div class="postgrid">
+        <div class="postgrid credits-grid">
           <div style="background:var(--panel4);border:1px solid var(--line);border-radius:5px;padding:11px 13px">
             <div class="pk" style="color:var(--label);font-size:11px;text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">Project — ARGUS</div>
             <p style="margin:0 0 7px;font-size:12.8px;line-height:1.6">Created and maintained by <b>Ralph Hardy</b> (<a href="https://github.com/theorangedynamo" target="_blank" rel="noopener noreferrer" style="color:var(--accentText)"><b>theorangedynamo</b></a>).</p>
@@ -1568,8 +1642,23 @@ instead of days and shown from any device on your LAN or tailnet.</p>
             <p style="margin:0 0 7px;font-size:12.8px;line-height:1.6"><b>TAILMON</b> is a community script by <b>Viktor Jaep (ViktorJp)</b> that installs, configures and monitors <b>Tailscale</b> on Asuswrt-Merlin routers, including exit-node and subnet-route setups. ARGUS reads the router's Tailscale client for its Tailnet tab; TAILMON is the suggested way to set Tailscale up on the router. <b>ARGUS is independent and not affiliated with or endorsed by TAILMON or Tailscale.</b></p>
             <div style="font-size:12.5px"><a href="https://github.com/ViktorJp/TAILMON" target="_blank" rel="noopener noreferrer" style="color:var(--accentText)">github.com/ViktorJp/TAILMON</a></div>
           </div>
+          <div style="background:var(--panel4);border:1px solid var(--line);border-radius:5px;padding:11px 13px">
+            <div class="pk" style="color:var(--label);font-size:11px;text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">DNS filtering — AdGuard Home</div>
+            <p style="margin:0 0 7px;font-size:12.8px;line-height:1.6"><b>AdGuard Home</b> is a network-wide ads and trackers blocker from <b>AdGuard Software Ltd</b> that acts as a DNS sinkhole with a query log, filter lists and statistics. ARGUS reads its local API read-only for the DNS tab when configured. <b>ARGUS is independent and not affiliated with or endorsed by AdGuard.</b></p>
+            <div style="font-size:12.5px"><a href="https://github.com/AdguardTeam/AdGuardHome" target="_blank" rel="noopener noreferrer" style="color:var(--accentText)">github.com/AdguardTeam/AdGuardHome</a> · <a href="https://adguard.com/adguard-home/overview.html" target="_blank" rel="noopener noreferrer" style="color:var(--accentText)">adguard.com/adguard-home</a></div>
+          </div>
+          <div style="background:var(--panel4);border:1px solid var(--line);border-radius:5px;padding:11px 13px">
+            <div class="pk" style="color:var(--label);font-size:11px;text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">DNS filtering — Pi-hole</div>
+            <p style="margin:0 0 7px;font-size:12.8px;line-height:1.6"><b>Pi-hole</b> is a community DNS sinkhole from <b>Pi-hole LLC and contributors</b> that blocks ads and trackers at the network level and keeps query and statistics data. ARGUS support for Pi-hole is planned for a future release. <b>ARGUS is independent and not affiliated with or endorsed by Pi-hole.</b></p>
+            <div style="font-size:12.5px"><a href="https://pi-hole.net/" target="_blank" rel="noopener noreferrer" style="color:var(--accentText)">pi-hole.net</a> · <a href="https://github.com/pi-hole/pi-hole" target="_blank" rel="noopener noreferrer" style="color:var(--accentText)">github.com/pi-hole/pi-hole</a></div>
+          </div>
+          <div style="background:var(--panel4);border:1px solid var(--line);border-radius:5px;padding:11px 13px">
+            <div class="pk" style="color:var(--label);font-size:11px;text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">DNS filtering — Diversion</div>
+            <p style="margin:0 0 7px;font-size:12.8px;line-height:1.6"><b>Diversion</b> is a router-side DNS ad blocker for Asuswrt-Merlin by <b>thelonelycoder</b>, built around dnsmasq block lists. ARGUS support for Diversion is planned for a future release via the router's existing SSH path. <b>ARGUS is independent and not affiliated with or endorsed by Diversion.</b></p>
+            <div style="font-size:12.5px"><a href="https://diversion.ch/" target="_blank" rel="noopener noreferrer" style="color:var(--accentText)">diversion.ch</a></div>
+          </div>
         </div>
-        <p style="margin:11px 0 0;font-size:12.5px;color:var(--muted)">All credit for the firmware, the firewall and the protection engines goes to their authors and maintainers. ARGUS is an independent project — not affiliated with or endorsed by ASUS, Asuswrt-Merlin, the Skynet project or Trend Micro.</p>
+        <p style="margin:11px 0 0;font-size:12.5px;color:var(--muted)">All credit for the firmware, the firewall and the protection engines goes to their authors and maintainers. ARGUS is an independent project — not affiliated with or endorsed by ASUS, Asuswrt-Merlin, the Skynet project, Trend Micro, AdGuard, Pi-hole or Diversion.</p>
       </div>
     </div>
   </div>
@@ -1592,7 +1681,7 @@ const SERIES = [["in", COL.cyan, "Inbound"], ["out", COL.green, "Outbound"], ["i
                 ["iot", COL.purple, "IoT"], ["list", COL.orange, "Firewall / List drops"]];
 const SERIES_BYTES = [["in", COL.cyan, "Inbound"], ["out", COL.green, "Outbound"], ["list", COL.orange, "Firewall / List drops"]];
 const SERIES_GROWTH = [["ips", COL.cyan, "IPs banned"], ["ranges", COL.orange, "Ranges banned"]];
-const TABS = ["overview", "traffic", "attackers", "lists", "activity", "iot", "protection", "apps", "clients", "events", "tailnet", "investigate", "update", "setup", "notify", "about"];
+const TABS = ["overview", "traffic", "attackers", "lists", "activity", "iot", "protection", "dns", "apps", "clients", "events", "tailnet", "investigate", "update", "setup", "notify", "about"];
 const RANGE_SECS = { "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400 };
 const RANGE_LABELS = { "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", "custom": "Custom range" };
 const $ = id => document.getElementById(id);
@@ -1676,7 +1765,7 @@ function syncRangeControls() {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === curTab));
   document.querySelectorAll(".tabpane").forEach(p => p.classList.toggle("active", p.id === "pane-" + curTab));
   const rb = document.querySelector(".rangebar");
-  if (rb) rb.style.display = (curTab === "about" || curTab === "setup" || curTab === "notify" || curTab === "investigate" || curTab === "clients" || curTab === "update") ? "none" : "";
+  if (rb) rb.style.display = (curTab === "about" || curTab === "setup" || curTab === "notify" || curTab === "investigate" || curTab === "clients" || curTab === "update" || curTab === "dns") ? "none" : "";
 }
 function overviewQuery() {
   if (rangeState.mode === "custom" && Number.isFinite(rangeState.from) && Number.isFinite(rangeState.to)) return `?from=${rangeState.from}&to=${rangeState.to}`;
@@ -2027,6 +2116,11 @@ function renderUpdateTab(data) {
     {name: "Asuswrt-Merlin", kind: "Router firmware (stable)", current: ml.installed || router.firmware || "", latest: ml.latest || "",
      info: ml, url: ml.url || "https://www.asuswrt-merlin.net/changelog", linkLabel: "Changelog"},
   ];
+  const du = data.dns_update || {};
+  if (du.enabled) {
+    items.push({name: du.name || "AdGuard Home", kind: "DNS filtering", current: du.current || "", latest: du.latest || "",
+                info: du, url: du.url || "https://github.com/AdguardTeam/AdGuardHome/releases", linkLabel: "Release page"});
+  }
   const upCount = items.filter(it => it.info && it.info.enabled !== false && it.info.update_available).length;
   setUpdateTabDot(upCount > 0);
   const grid = $("upd-grid");
@@ -2036,7 +2130,7 @@ function renderUpdateTab(data) {
   if (meta) meta.textContent = upCount > 0 ? upCount + " update" + (upCount === 1 ? "" : "s") + " available"
     : ((data.config && data.config.update_check === false) ? "Router update checks are off" : "Everything is up to date");
   const foot = $("upd-foot");
-  if (foot) foot.textContent = (data.config && data.config.update_check === false) ? "Router update checks are turned off in Setup." : "ARGUS checks GitHub, the router's add-on versions and Asuswrt-Merlin's stable download list; updates are installed from each project, AMTM or the router's Firmware Upgrade page.";
+  if (foot) foot.textContent = (data.config && data.config.update_check === false) ? "Router update checks are turned off in Setup." : "ARGUS checks GitHub, the router's add-on versions, Asuswrt-Merlin's stable download list and the enabled DNS source; updates are installed from each project, AMTM or the router's Firmware Upgrade page.";
 }
 function renderArgusUpdate(u) {
   const cur = (u && u.current) || "unknown";
@@ -3122,6 +3216,92 @@ function logoutAuth() {
   fetch("/api/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})
     .catch(() => {}).finally(() => { location.href = "/login"; });
 }
+/* ---------- DNS filtering tab ---------- */
+let dnsSeq = 0;
+let dnsSearchTimer = 0;
+function dnsWhen(ts) {
+  if (!ts) return "—";
+  return new Date(ts * 1000).toLocaleString("en-US", {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit", second:"2-digit", hour12:false});
+}
+function dnsBars(elId, rows, labelKey) {
+  const el = $(elId);
+  if (!el) return;
+  rows = rows || [];
+  const top = Math.max(1, ...rows.map(r => r.hits || 0));
+  el.innerHTML = rows.length ? rows.map(r => {
+    const pct = Math.max(2, Math.round((r.hits || 0) / top * 100));
+    const label = r[labelKey] || "—";
+    return `<div class="brow wide"><span class="nm" title="${esc(label)}">${esc(label)}</span><span class="val">${fmt(r.hits || 0)}</span><span class="track"><span class="fill" style="width:${pct}%"></span></span></div>`;
+  }).join("") : '<div class="empty">no data yet</div>';
+}
+function renderDns(d) {
+  const providers = d.providers || [];
+  const statusLabels = {live: "Live", not_configured: "Not configured", disabled: "Disabled", connecting: "Connecting", error: "Error", coming_soon: "Coming soon"};
+  $("dns-providers").innerHTML = providers.map(p => {
+    const st = p.status || "coming_soon";
+    let badge = '<span class="badge dim">' + esc(statusLabels[st] || st) + '</span>';
+    if (st === "live") badge = '<span class="badge ok">Live</span>';
+    else if (st === "error") badge = '<span class="badge bad">Error</span>';
+    else if (st === "coming_soon") badge = '<span class="badge dim">Coming soon</span>';
+    return `<div class="rcard"><div class="rk">${esc(p.label || p.id)}</div><div class="rv">${badge}</div><div class="rsub">${esc(p.description || "")}</div></div>`;
+  }).join("");
+  const st = d.status || {};
+  $("dns-meta").textContent = !d.enabled ? "not configured" : (st.last_error ? "source error" : (st.last_ok ? "AdGuard Home · live" : "connecting…"));
+  const dis = $("dns-disabled"), body = $("dns-body");
+  if (!d.enabled) {
+    dis.hidden = false;
+    dis.innerHTML = '<div><b>DNS filtering is not connected.</b> Add your AdGuard Home URL and credentials in <b>Setup → DNS filtering</b>. Pi-hole and Diversion support is coming soon.</div>';
+    body.hidden = true;
+    return;
+  }
+  dis.hidden = true;
+  body.hidden = false;
+  const s = d.summary || {};
+  const cards = [
+    ["DNS queries", fmt(s.queries || 0), "AdGuard stats window"],
+    ["Blocked", fmt(s.blocked || 0), "filter lists"],
+    ["Block rate", (s.block_rate ?? 0) + "%", "blocked / queries"],
+    ["Blocked domains", fmt(s.blocked_domains || 0), "stored in ARGUS"],
+    ["Clients", fmt((d.top_clients || []).length), "top clients"],
+  ];
+  $("dns-cards").innerHTML = cards.map(([k, v, f]) =>
+    `<div class="card"><div class="label">${esc(k)}</div><div class="num" style="font-size:20px">${esc(String(v))}</div><div class="foot">${esc(f)}</div></div>`).join("");
+  dnsBars("dns-blocked", d.top_blocked, "domain");
+  dnsBars("dns-clients", d.top_clients, "client");
+  dnsBars("dns-filters", d.filters, "name");
+  const rows = d.recent || [];
+  $("dns-rows").innerHTML = rows.length ? rows.map(r => {
+    const badge = r.verdict === "blocked" ? '<span class="badge warn">blocked</span>' : (r.verdict === "rewrite" ? '<span class="badge">rewrite</span>' : '<span class="badge ok">allowed</span>');
+    const fr = [r.filter_name, r.rule_text].filter(Boolean).join(" · ") || r.reason || "";
+    return `<tr><td>${esc(dnsWhen(r.ts))}</td><td>${esc(r.client_name || r.client_ip || "—")}</td><td class="wrap-cell">${esc(r.domain)}</td><td>${esc(r.qtype || "")}</td><td>${badge}</td><td class="wrap-cell">${esc(fr)}</td><td class="wrap-cell">${esc(r.answer || "")}</td></tr>`;
+  }).join("") : '<tr><td colspan="7" class="empty">No stored DNS events yet. ARGUS stores blocked and rewrite events as it polls AdGuard.</td></tr>';
+  const parts = [];
+  if (d.tracked_from) parts.push("Stored events from " + dnsWhen(d.tracked_from));
+  if (d.stats_at) parts.push("AdGuard stats refreshed " + dnsWhen(d.stats_at));
+  if (st.last_error) parts.push("Last error: " + st.last_error);
+  parts.push("Totals use AdGuard's shared stats window; recent rows come from ARGUS polling.");
+  $("dns-foot").textContent = parts.join(" · ");
+}
+async function loadDns() {
+  const seq = ++dnsSeq;
+  try {
+    const params = new URLSearchParams();
+    const q = $("dns-search") ? $("dns-search").value.trim() : "";
+    const v = $("dns-verdict") ? $("dns-verdict").value : "";
+    if (q) params.set("search", q);
+    if (v) params.set("verdict", v);
+    params.set("limit", "200");
+    const r = await fetch("/api/dns?" + params.toString(), {cache: "no-store"});
+    if (r.status === 401) { location.href = "/login"; return; }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if (seq !== dnsSeq || curTab !== "dns") return;
+    renderDns(d);
+  } catch (e) {
+    const meta = $("dns-meta");
+    if (meta) meta.textContent = "DNS source unavailable";
+  }
+}
 async function loadUpdate() {
   try {
     const r = await fetch("/api/config", {cache: "no-store"});
@@ -3156,6 +3336,18 @@ async function loadSetup(force) {
       $("cf-poll").value = c.pull_interval ?? "";
       $("cf-lists").value = c.lists_interval ?? "";
       $("cf-pushurl").value = c.push_url || "";
+      const dc = (setupData.dns && setupData.dns.config) || {};
+      if ($("dns-provider")) {
+        $("dns-provider").value = dc.provider || "adguard";
+        $("dns-url").value = dc.url || "";
+        $("dns-user").value = dc.username || "";
+        $("dns-pass").value = "";
+        $("dns-pass").placeholder = dc.has_password ? "*".repeat(20) : "not set";
+        $("dns-poll").value = dc.poll_interval ?? 60;
+        $("dns-ret").value = dc.raw_retention_days ?? 90;
+        $("dns-storeallowed").checked = !!dc.store_allowed;
+        $("dns-enabled").checked = !!dc.enabled;
+      }
     }
     $("cf-pushurl").placeholder = location.origin;
     applyConnMode(c.connection_mode || "pull");
@@ -3210,6 +3402,46 @@ async function setupSave() {
     setupMsg("err", "✗ " + esc(String(e)));
   }
 }
+function dnsSetupForm() {
+  return {config: {
+    provider: $("dns-provider").value,
+    url: $("dns-url").value.trim(),
+    username: $("dns-user").value.trim(),
+    password: $("dns-pass").value,
+    enabled: $("dns-enabled").checked,
+    poll_interval: parseInt($("dns-poll").value, 10) || 60,
+    raw_retention_days: parseInt($("dns-ret").value, 10) || 90,
+    store_allowed: $("dns-storeallowed").checked,
+  }};
+}
+function dnsSetupMsg(kind, html) {
+  const el = $("dns-result");
+  if (!el) return;
+  el.className = "setup-result " + kind;
+  el.style.display = "block";
+  el.innerHTML = html;
+}
+async function dnsSaveSettings() {
+  dnsSetupMsg("", "Saving…");
+  try {
+    const r = await fetch("/api/dns/config", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(dnsSetupForm())});
+    const d = await r.json();
+    if (!d.ok) { dnsSetupMsg("err", "✗ " + esc(d.error || "save failed")); return; }
+    setupData = Object.assign(setupData || {}, {dns: d.dns});
+    $("dns-pass").value = "";
+    $("dns-pass").placeholder = (d.dns && d.dns.config && d.dns.config.has_password) ? "*".repeat(20) : "not set";
+    dnsSetupMsg("ok", "✓ Saved DNS settings. ARGUS will poll the source on the next cycle.");
+  } catch (e) { dnsSetupMsg("err", "✗ " + esc(String(e))); }
+}
+async function dnsTestSettings() {
+  dnsSetupMsg("", "Testing connection…");
+  try {
+    const r = await fetch("/api/dns/test", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(dnsSetupForm())});
+    const d = await r.json();
+    if (!d.ok) { dnsSetupMsg("err", "✗ " + esc(d.error || "connection failed")); return; }
+    dnsSetupMsg("ok", "✓ " + esc(d.message || "Connected") + (d.version ? " · AdGuard " + esc(d.version) : "") + (d.queries != null ? " · " + fmt(d.queries) + " queries, " + fmt(d.blocked || 0) + " blocked" : ""));
+  } catch (e) { dnsSetupMsg("err", "✗ " + esc(String(e))); }
+}
 async function setupInstallKey() {
   const txt = $("setup-key-text").value.trim();
   if (!txt) { $("setup-key-msg").textContent = "paste a private key first"; return; }
@@ -3257,6 +3489,7 @@ async function loadActive() {
   if (tab === "investigate") { exportToolbar(); return; }
   if (tab === "setup") { loadSetup(); return; }
   if (tab === "update") { loadUpdate(); return; }
+  if (tab === "dns") { loadDns(); return; }
   if (tab === "notify") { if (!NOTIFY_DIRTY || !NOTIFY_DATA) loadAlerts(); return; }
   try {
     const url = tab === "overview" ? "/api/overview" + overviewQuery() : "/api/insights" + insightsQuery(tab);
@@ -3308,6 +3541,13 @@ $("apply-btn").addEventListener("click", () => {
 $("hide-list").addEventListener("change", () => { if (lastPayload && curTab === "overview") renderOverview(lastPayload); });
 $("setup-test").addEventListener("click", setupTest);
 $("setup-save").addEventListener("click", setupSave);
+if ($("dns-save-btn")) {
+  $("dns-save-btn").addEventListener("click", dnsSaveSettings);
+  $("dns-test-btn").addEventListener("click", dnsTestSettings);
+  $("dns-refresh").addEventListener("click", loadDns);
+  $("dns-verdict").addEventListener("change", () => { if (curTab === "dns") loadDns(); });
+  $("dns-search").addEventListener("input", () => { clearTimeout(dnsSearchTimer); dnsSearchTimer = setTimeout(() => { if (curTab === "dns") loadDns(); }, 250); });
+}
 $("setup-key-btn").addEventListener("click", setupInstallKey);
 $("purge-btn").addEventListener("click", purgeOldData);
 $("purge-days").addEventListener("change", () => { $("purge-custom").hidden = $("purge-days").value !== "custom"; });

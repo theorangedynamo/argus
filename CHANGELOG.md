@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.9 - 2026-12-19
+
+- New **DNS** tab and read-only AdGuard Home integration: summary cards, top blocked domains, top clients, blocked-by filter/reason, recent query table with search and verdict filters, and Setup → DNS filtering configuration.
+- Provider abstraction with Pi-hole and Diversion shown as **Coming soon**; only one DNS source can be enabled at a time.
+- Update tab now shows the enabled and configured DNS source (AdGuard Home) with current/latest version and release link; hidden for disabled or unintegrated DNS products.
+- About credits now include AdGuard Home, Pi-hole and Diversion, arranged four tiles per row.
+- Demo mode no longer runs the ARGUS GitHub release check; synthetic demo update state avoids DNS lookup errors.
+- Bug-check fixes: connection changes clear stale DNS status/stats, version check runs after a successful poll, search/filter and disabled-state handling verified.
+
 ## 1.0.8 - 2026-12-18
 
 - Update tab now tracks Asuswrt-Merlin stable firmware for the router model, using only the Latest release block on asuswrt-merlin.net (beta and unsupported builds ignored).

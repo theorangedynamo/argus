@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from store import SCHEMA, DAY, day_floor  # noqa: E402
+import dns_service  # noqa: E402
 
 R = random.Random(20261216)
 NOW = int(time.time())
@@ -387,6 +388,53 @@ def build(out):
                                  "installed": "3006.102.9_0", "latest": "3006.102.9_0",
                                  "filename": "RT-DEMO-AX_3006_102.9_0_nand_squashfs.pkgtb",
                                  "error": None, "update_available": False})
+    ver = "demo"
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "VERSION")) as fh:
+            ver = fh.read().strip() or ver
+    except Exception:
+        pass
+    wjson("argus_update.json", {"checked_at": NOW, "ok": True, "current": ver, "latest": ver,
+                                "url": "https://github.com/theorangedynamo/argus/releases",
+                                "latest_date": "", "error": None, "update_available": False})
+    # Synthetic DNS filtering data (AdGuard Home shape; no live credentials).
+    dns_db = os.path.join(out, "dns.db")
+    if os.path.exists(dns_db):
+        os.remove(dns_db)
+    dcon = sqlite3.connect(dns_db)
+    dcon.executescript(dns_service.SCHEMA)
+    dns_rows = []
+    dns_domains = [("ads.example", "blocked", "FilteredBlackList", "AdGuard DNS filter", "||ads.example^"),
+                   ("tracker.example", "blocked", "FilteredBlackList", "HaGeZi Pro", "||tracker.example^"),
+                   ("telemetry.example", "blocked", "FilteredBlackList", "HaGeZi Pro", "||telemetry.example^"),
+                   ("metrics.example", "blocked", "FilteredBlackList", "Threat Intelligence Feeds", "||metrics.example^"),
+                   ("cdn.example", "allowed", "NotFilteredNotFound", "", ""),
+                   ("portal.example", "rewrite", "Rewrite", "", "portal.example -> 192.168.50.1")]
+    dns_clients = [("192.168.50.10", "demo-laptop"), ("192.168.50.11", "demo-phone"), ("192.168.50.41", "demo-nas"), ("192.168.50.12", "demo-tablet")]
+    for i in range(240):
+        ts = NOW - R.randint(0, 2 * DAY)
+        domain, verdict, reason, fname, rule = dns_domains[R.randrange(len(dns_domains))]
+        cip, cname = dns_clients[R.randrange(len(dns_clients))]
+        key = "demo-dns-%d" % i
+        dns_rows.append(("adguard", ts, cip, cname, domain, R.choice(["A", "AAAA", "HTTPS"]), verdict, reason,
+                         fname, rule,                         "0.0.0.0" if verdict == "blocked" else ("192.168.50.1" if verdict == "rewrite" else "192.0.2.10"),
+                         "https://dns.example/dns-query" if verdict != "blocked" else "", float(R.randint(1, 40)), key))
+    dcon.executemany("INSERT OR IGNORE INTO dns_queries(source,ts,client_ip,client_name,domain,qtype,verdict,reason,"
+                     "filter_name,rule_text,answer,upstream,elapsed_ms,event_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", dns_rows)
+    stats_demo = {"num_dns_queries": 128450, "num_blocked_filtering": 8432,
+                  "top_blocked_domains": [{"ads.example": 4210}, {"tracker.example": 2140}, {"telemetry.example": 1260}, {"metrics.example": 822}],
+                  "top_queried_domains": [{"portal.example": 18200}, {"cdn.example": 12400}, {"apps.example": 9800}],
+                  "top_clients": [{"192.168.50.10": 52400}, {"192.168.50.11": 31200}, {"192.168.50.41": 18800}, {"192.168.50.12": 12050}]}
+    dcon.execute("INSERT OR REPLACE INTO dns_meta(key,value) VALUES('stats',?)", (json.dumps(stats_demo),))
+    dcon.execute("INSERT OR REPLACE INTO dns_meta(key,value) VALUES('stats_at',?)", (str(NOW),))
+    dcon.execute("INSERT OR REPLACE INTO dns_meta(key,value) VALUES('status',?)", (json.dumps({"last_poll": NOW, "last_ok": NOW, "last_error": "", "version": "v1.0.0", "running": True, "protection_enabled": True}),))
+    dcon.commit()
+    dcon.close()
+    wjson("dns.json", {"enabled": True, "provider": "adguard", "url": "https://adguard.example", "username": "demo",
+                       "password": "", "poll_interval": 60, "raw_retention_days": 90, "store_allowed": False})
+    wjson("agh_update.json", {"checked_at": NOW, "ok": True, "current": "v1.0.0", "latest": "1.0.0",
+                              "url": "https://github.com/AdguardTeam/AdGuardHome/releases", "published_at": "",
+                              "error": None, "update_available": False})
     tailnet = {
         "backend_state": "Running", "version": "demo-1.0", "available": True, "source": "router-ssh",
         "collected_at": NOW, "router_host": "192.168.50.1", "sample_dt": 60,

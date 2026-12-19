@@ -35,6 +35,17 @@ The landing page answers "what is happening on my network right now?" for the se
 - **No update banner on Overview**: update status lives on the **Update** tab. The event strip shows the installed Skynet and TAILMON versions.
 - **Refresh**: the collector updates from the router and the page polls the API; the status pill reflects whether the data is fresh.
 
+## DNS
+
+The **DNS** tab shows what a DNS filter is blocking. **AdGuard Home** is supported now; **Pi-hole** and **Diversion** are shown as *Coming soon* provider cards.
+
+- Provider cards report whether the source is live, not configured, disabled, failed or coming soon.
+- Summary cards show DNS queries, blocked queries, block rate, blocked domains and clients from AdGuard's shared stats window.
+- Top blocked domains, top clients and the filter/reason that blocked them.
+- Recent DNS activity table with time, device, domain, type, verdict, filter/rule and answer, plus search and verdict filters.
+- ARGUS stores blocked and rewrite events in `data/dns.db` as it polls every 60 seconds; AdGuard's own query log is an in-memory buffer, so ARGUS history starts when polling begins.
+- Read-only: ARGUS never changes AdGuard filters or block rules.
+
 ## Traffic
 
 ![ARGUS Traffic tab](screenshots/traffic-dark.png)

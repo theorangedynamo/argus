@@ -1,0 +1,721 @@
+"""DNS filtering support for ARGUS.
+
+AdGuard Home is implemented now through its read-only HTTP API.  Pi-hole and
+Diversion are represented by provider metadata/status entries so the UI can show
+them as coming soon and future adapters can plug into the same normalized
+storage/API without changing the tab, database schema or Setup flow.
+
+All credentials live in data/dns.json (mode 600); the public API returns only a
+``has_password`` boolean.  ARGUS never writes to the DNS provider.
+"""
+import base64
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+DAY = 86400
+
+PROVIDERS = [
+    {
+        "id": "adguard",
+        "label": "AdGuard Home",
+        "project_url": "https://github.com/AdguardTeam/AdGuardHome",
+        "available": True,
+        "description": "Network-wide DNS filtering with query log, filter lists and stats.",
+    },
+    {
+        "id": "pihole",
+        "label": "Pi-hole",
+        "project_url": "https://pi-hole.net/",
+        "available": False,
+        "status": "coming_soon",
+        "description": "DNS sinkhole; v6/v5 query-log adapter planned.",
+    },
+    {
+        "id": "diversion",
+        "label": "Diversion",
+        "project_url": "https://diversion.ch/",
+        "available": False,
+        "status": "coming_soon",
+        "description": "Router-side dnsmasq ad blocker; SSH/log adapter planned.",
+    },
+]
+
+DEFAULTS = {
+    "enabled": False,
+    "provider": "adguard",
+    "url": "",
+    "username": "",
+    "password": "",
+    "poll_interval": 60,
+    "raw_retention_days": 90,
+    "store_allowed": False,
+}
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS dns_queries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  source TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  client_ip TEXT,
+  client_name TEXT,
+  domain TEXT NOT NULL,
+  qtype TEXT,
+  verdict TEXT NOT NULL,
+  reason TEXT,
+  filter_name TEXT,
+  rule_text TEXT,
+  answer TEXT,
+  upstream TEXT,
+  elapsed_ms REAL,
+  event_key TEXT UNIQUE
+);
+CREATE INDEX IF NOT EXISTS dnsq_ts ON dns_queries(ts);
+CREATE INDEX IF NOT EXISTS dnsq_domain_ts ON dns_queries(domain, ts);
+CREATE INDEX IF NOT EXISTS dnsq_client_ts ON dns_queries(client_ip, ts);
+CREATE INDEX IF NOT EXISTS dnsq_verdict_ts ON dns_queries(verdict, ts);
+CREATE TABLE IF NOT EXISTS dns_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID;
+"""
+
+_POLL_LOCK = threading.Lock()
+
+
+def _config_path(data_dir):
+    return os.path.join(data_dir, "dns.json")
+
+
+def _db_path(data_dir):
+    return os.path.join(data_dir, "dns.db")
+
+
+def _atomic_write(path, payload, mode=0o600):
+    """Write a small config file atomically with a unique temporary name."""
+    folder = os.path.dirname(path) or "."
+    os.makedirs(folder, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".dns-", dir=folder)
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _bool(v):
+    return str(v).strip().lower() in ("1", "true", "on", "yes")
+
+
+def _valid_url(url):
+    if not url:
+        return True
+    return bool(re.match(r"^https?://[A-Za-z0-9][A-Za-z0-9.\-]*(:\d{1,5})?(/[A-Za-z0-9._\-/]*)?$", url))
+
+
+def load_config(data_dir):
+    """Load dns.json over defaults; never mutates the stored file."""
+    cfg = dict(DEFAULTS)
+    try:
+        saved = json.load(open(_config_path(data_dir)))
+        if isinstance(saved, dict):
+            for k in DEFAULTS:
+                if k in saved:
+                    cfg[k] = saved[k]
+    except Exception:
+        pass
+    cfg["enabled"] = bool(cfg.get("enabled"))
+    cfg["poll_interval"] = max(15, min(3600, int(cfg.get("poll_interval") or 60)))
+    cfg["raw_retention_days"] = max(1, min(3650, int(cfg.get("raw_retention_days") or 90)))
+    cfg["store_allowed"] = bool(cfg.get("store_allowed"))
+    return cfg
+
+
+def save_config(data_dir, patch):
+    """Validate and persist DNS settings; blank password keeps the stored one."""
+    cur = load_config(data_dir)
+    new = dict(cur)
+    if not isinstance(patch, dict):
+        return None, "invalid DNS settings"
+    if "provider" in patch:
+        provider = str(patch.get("provider") or "adguard").strip().lower()
+        if provider not in ("adguard", "pihole", "diversion"):
+            return None, "unsupported DNS provider"
+        if provider != "adguard":
+            return None, "Pi-hole and Diversion support is coming soon"
+        new["provider"] = provider
+    if "url" in patch:
+        url = str(patch.get("url") or "").strip().rstrip("/")
+        if not _valid_url(url):
+            return None, "DNS URL must be a plain http(s) URL like http://192.168.1.30:3001"
+        new["url"] = url
+    if "username" in patch:
+        new["username"] = str(patch.get("username") or "").strip()[:120]
+    if "password" in patch and patch.get("password") not in (None, ""):
+        new["password"] = str(patch.get("password"))[:500]
+    if "enabled" in patch:
+        new["enabled"] = _bool(patch.get("enabled"))
+    if "store_allowed" in patch:
+        new["store_allowed"] = _bool(patch.get("store_allowed"))
+    if "poll_interval" in patch:
+        try:
+            new["poll_interval"] = max(15, min(3600, int(patch.get("poll_interval"))))
+        except Exception:
+            return None, "Poll interval must be 15–3600 seconds"
+    if "raw_retention_days" in patch:
+        try:
+            new["raw_retention_days"] = max(1, min(3650, int(patch.get("raw_retention_days"))))
+        except Exception:
+            return None, "Retention must be 1–3650 days"
+    if new.get("enabled") and not new.get("url"):
+        return None, "Add the AdGuard Home URL before enabling DNS filtering"
+    connection_changed = (
+        new.get("url") != cur.get("url") or new.get("username") != cur.get("username")
+        or new.get("provider") != cur.get("provider")
+        or ("password" in patch and patch.get("password") not in (None, "") and new.get("password") != cur.get("password"))
+    )
+    _atomic_write(_config_path(data_dir), (json.dumps(new, indent=2, sort_keys=True) + "\n").encode())
+    if connection_changed and new.get("provider") == "adguard":
+        # Old status/stats belong to the previous connection; force a fresh poll/status.
+        _meta_set(data_dir, "status", "{}")
+        _meta_set(data_dir, "stats", "{}")
+        _meta_set(data_dir, "stats_at", "0")
+    return new, None
+
+
+def _meta_get(data_dir, key, default=None):
+    try:
+        con = sqlite3.connect(_db_path(data_dir), timeout=20)
+        try:
+            row = con.execute("SELECT value FROM dns_meta WHERE key=?", (key,)).fetchone()
+            return row[0] if row else default
+        finally:
+            con.close()
+    except Exception:
+        return default
+
+
+def _meta_set(data_dir, key, value):
+    try:
+        con = sqlite3.connect(_db_path(data_dir), timeout=20)
+        try:
+            con.execute("CREATE TABLE IF NOT EXISTS dns_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID")
+            con.execute("INSERT OR REPLACE INTO dns_meta(key,value) VALUES(?,?)", (key, value))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:
+        pass
+
+
+def _ensure_db(data_dir):
+    os.makedirs(data_dir, exist_ok=True)
+    con = sqlite3.connect(_db_path(data_dir), timeout=30)
+    try:
+        con.execute("PRAGMA journal_mode=WAL")
+        con.executescript(SCHEMA)
+        con.commit()
+    finally:
+        con.close()
+
+
+def _status(data_dir):
+    raw = _meta_get(data_dir, "status")
+    try:
+        d = json.loads(raw) if raw else {}
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _set_status(data_dir, patch):
+    cur = _status(data_dir)
+    cur.update(patch)
+    _meta_set(data_dir, "status", json.dumps(cur))
+
+
+def public_state(data_dir):
+    """Public DNS config/status for /api/config and Setup; never exposes password."""
+    cfg = load_config(data_dir)
+    st = _status(data_dir)
+    if not cfg.get("url"):
+        ag_status = "not_configured"
+    elif not cfg.get("enabled"):
+        ag_status = "disabled"
+    elif st.get("last_error"):
+        ag_status = "error"
+    elif st.get("last_ok"):
+        ag_status = "live"
+    else:
+        ag_status = "connecting"
+    providers = []
+    for p in PROVIDERS:
+        item = dict(p)
+        item["status"] = ag_status if p["id"] == "adguard" else "coming_soon"
+        providers.append(item)
+    return {
+        "config": {
+            "enabled": bool(cfg.get("enabled")),
+            "provider": cfg.get("provider") or "adguard",
+            "url": cfg.get("url") or "",
+            "username": cfg.get("username") or "",
+            "has_password": bool(cfg.get("password")),
+            "poll_interval": cfg.get("poll_interval"),
+            "raw_retention_days": cfg.get("raw_retention_days"),
+            "store_allowed": bool(cfg.get("store_allowed")),
+        },
+        "providers": providers,
+        "status": st,
+    }
+
+
+# ---------------------------------------------------------------- AdGuard Home provider
+
+def _agh_request(cfg, path, timeout=12):
+    base = str(cfg.get("url") or "").rstrip("/")
+    if not base:
+        raise ValueError("AdGuard URL is not configured")
+    auth = base64.b64encode(((cfg.get("username") or "") + ":" + (cfg.get("password") or "")).encode()).decode()
+    req = urllib.request.Request(base + path, headers={
+        "Authorization": "Basic " + auth,
+        "Accept": "application/json",
+        "User-Agent": "ARGUS/1.0 (self-hosted ASUS router dashboard)",
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read(16 * 1024 * 1024)
+    return json.loads(raw.decode("utf-8", "replace"))
+
+
+def _parse_ts(value):
+    """Parse AdGuard RFC3339 timestamps (which can include nanoseconds)."""
+    if isinstance(value, (int, float)):
+        return int(value)
+    s = str(value or "").strip()
+    if not s:
+        return int(time.time())
+    s = re.sub(r"(\.\d{6})\d+", r"\1", s)
+    try:
+        return int(datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp())
+    except Exception:
+        try:
+            return int(datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=timezone.utc).timestamp())
+        except Exception:
+            return int(time.time())
+
+
+def _classify(event):
+    reason = str(event.get("reason") or "")
+    rules = event.get("rules") or []
+    if reason.startswith("Rewrite"):
+        return "rewrite"
+    if reason.startswith(("Filtered", "Blocked")):
+        return "blocked"
+    if reason.startswith("NotFiltered"):
+        return "allowed"
+    if rules:
+        return "blocked"
+    return "allowed"
+
+
+def _answer_text(answers):
+    parts = []
+    for a in answers or []:
+        if isinstance(a, dict):
+            v = str(a.get("value") or "")
+            if v:
+                parts.append(v)
+        elif a:
+            parts.append(str(a))
+    return ", ".join(parts)[:500]
+
+
+def _normalize_query(source, entry):
+    q = entry.get("question") if isinstance(entry.get("question"), dict) else {}
+    domain = str(q.get("name") or "").strip().lower()
+    if not domain:
+        return None
+    client = str(entry.get("client") or "").strip()
+    cname = ""
+    ci = entry.get("client_info")
+    if isinstance(ci, dict):
+        cname = str(ci.get("name") or ci.get("who") or "").strip()
+    rules = entry.get("rules") or []
+    rule_text = "; ".join(str((r or {}).get("text") or "") for r in rules if isinstance(r, dict))[:500]
+    verdict = _classify(entry)
+    ts = _parse_ts(entry.get("time"))
+    answer = _answer_text(entry.get("answer"))
+    upstream = str(entry.get("upstream") or "")
+    try:
+        elapsed = float(entry.get("elapsedMs") or 0)
+    except Exception:
+        elapsed = 0.0
+    key_src = "|".join([str(source), str(entry.get("time") or ""), client, domain, str(q.get("type") or ""),
+                        str(entry.get("status") or ""), str(entry.get("reason") or ""), upstream, answer])
+    return {
+        "source": source, "ts": ts, "client_ip": client, "client_name": cname, "domain": domain,
+        "qtype": str(q.get("type") or ""), "verdict": verdict,
+        "reason": str(entry.get("reason") or "")[:120],
+        "filter_name": "", "rule_text": rule_text, "answer": answer, "upstream": upstream[:300],
+        "elapsed_ms": elapsed, "event_key": hashlib.sha1(key_src.encode("utf-8", "replace")).hexdigest(),
+        "_filter_id": (rules[0] or {}).get("filter_list_id") if rules and isinstance(rules[0], dict) else None,
+    }
+
+
+def _adguard_filters(cfg):
+    """Return {filter_list_id: filter name} from /control/filtering/status."""
+    try:
+        data = _agh_request(cfg, "/control/filtering/status")
+        return {int(f.get("id")): str(f.get("name") or "Filter") for f in (data.get("filters") or [])
+                if isinstance(f, dict) and f.get("id") is not None}
+    except Exception:
+        return {}
+
+
+def _adguard_poll(cfg):
+    """Fetch AdGuard status, stats and the latest query-log page."""
+    source = "adguard"
+    status = _agh_request(cfg, "/control/status")
+    stats = _agh_request(cfg, "/control/stats")
+    log = _agh_request(cfg, "/control/querylog?limit=1000")
+    filters = _adguard_filters(cfg)
+    events = []
+    for entry in (log.get("data") or []):
+        if not isinstance(entry, dict):
+            continue
+        ev = _normalize_query(source, entry)
+        if not ev:
+            continue
+        fid = ev.pop("_filter_id", None)
+        try:
+            ev["filter_name"] = filters.get(int(fid), "") if fid is not None else ""
+        except Exception:
+            ev["filter_name"] = ""
+        events.append(ev)
+    return {"events": events, "stats": stats, "status": status, "filters": filters}
+
+
+def test_connection(data_dir, draft=None):
+    """Test an AdGuard Home connection using saved settings plus optional draft fields."""
+    cfg = load_config(data_dir)
+    if isinstance(draft, dict):
+        for k in ("provider", "url", "username", "password"):
+            if k in draft and draft.get(k) not in (None, ""):
+                cfg[k] = draft[k]
+    provider = str(cfg.get("provider") or "adguard").lower()
+    if provider != "adguard":
+        return {"ok": False, "error": "Pi-hole and Diversion support is coming soon"}
+    if not cfg.get("url"):
+        return {"ok": False, "error": "Add the AdGuard Home URL first"}
+    try:
+        status = _agh_request(cfg, "/control/status")
+        stats = _agh_request(cfg, "/control/stats")
+        return {"ok": True, "message": "Connected to AdGuard Home",
+                "version": status.get("version"), "running": bool(status.get("running")),
+                "protection_enabled": bool(status.get("protection_enabled")),
+                "queries": stats.get("num_dns_queries"), "blocked": stats.get("num_blocked_filtering")}
+    except urllib.error.HTTPError as e:
+        msg = "AdGuard rejected the request (HTTP %s)" % e.code
+        if e.code == 401:
+            msg = "AdGuard login failed — check username and password"
+        return {"ok": False, "error": msg}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
+
+
+def _insert_events(data_dir, events):
+    if not events:
+        return 0
+    _ensure_db(data_dir)
+    con = sqlite3.connect(_db_path(data_dir), timeout=30)
+    try:
+        rows = []
+        for e in events:
+            rows.append((e["source"], e["ts"], e["client_ip"], e["client_name"], e["domain"], e["qtype"],
+                         e["verdict"], e["reason"], e["filter_name"], e["rule_text"], e["answer"],
+                         e["upstream"], e["elapsed_ms"], e["event_key"]))
+        con.executemany(
+            "INSERT OR IGNORE INTO dns_queries(source,ts,client_ip,client_name,domain,qtype,verdict,reason,"
+            "filter_name,rule_text,answer,upstream,elapsed_ms,event_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        con.commit()
+        return con.total_changes
+    finally:
+        con.close()
+
+
+def _prune(data_dir, retention_days, now=None):
+    now = int(now or time.time())
+    cutoff = now - int(retention_days) * DAY
+    try:
+        con = sqlite3.connect(_db_path(data_dir), timeout=30)
+        try:
+            con.execute("DELETE FROM dns_queries WHERE ts < ?", (cutoff,))
+            con.commit()
+        finally:
+            con.close()
+    except Exception:
+        pass
+
+
+def poll_once(data_dir, force=False):
+    """Poll the configured provider once, store normalized events and update status."""
+    with _POLL_LOCK:
+        cfg = load_config(data_dir)
+        if not cfg.get("enabled") or not cfg.get("url"):
+            return {"ok": False, "error": "DNS filtering is not enabled"}
+        provider = str(cfg.get("provider") or "adguard").lower()
+        if provider != "adguard":
+            _set_status(data_dir, {"last_error": "Pi-hole and Diversion support is coming soon"})
+            return {"ok": False, "error": "Pi-hole and Diversion support is coming soon"}
+        now = int(time.time())
+        try:
+            res = _adguard_poll(cfg)
+            events = res["events"]
+            if not cfg.get("store_allowed"):
+                events = [e for e in events if e.get("verdict") in ("blocked", "rewrite")]
+            added = _insert_events(data_dir, events)
+            _meta_set(data_dir, "stats", json.dumps(res["stats"]))
+            _meta_set(data_dir, "stats_at", str(now))
+            _set_status(data_dir, {
+                "last_poll": now, "last_ok": now, "last_error": "",
+                "version": res["status"].get("version") or "",
+                "running": bool(res["status"].get("running")),
+                "protection_enabled": bool(res["status"].get("protection_enabled")),
+                "events_added": added,
+            })
+            _prune(data_dir, cfg.get("raw_retention_days") or 90, now)
+            # A successful poll is also a good moment to refresh the AdGuard version check.
+            try:
+                maybe_agh_update_check(data_dir)
+            except Exception:
+                pass
+            return {"ok": True, "added": added, "events": len(events)}
+        except urllib.error.HTTPError as e:
+            msg = "AdGuard HTTP %s" % e.code
+            if e.code == 401:
+                msg = "AdGuard login failed — check username and password"
+            _set_status(data_dir, {"last_poll": now, "last_error": msg})
+            return {"ok": False, "error": msg}
+        except Exception as e:
+            _set_status(data_dir, {"last_poll": now, "last_error": str(e)[:200]})
+            return {"ok": False, "error": str(e)[:200]}
+
+
+def poll_loop(data_dir):
+    """Background polling loop; sleeps for the configured interval."""
+    while True:
+        try:
+            cfg = load_config(data_dir)
+            if cfg.get("enabled") and cfg.get("url"):
+                poll_once(data_dir)
+            time.sleep(max(15, int(cfg.get("poll_interval") or 60)))
+        except Exception:
+            time.sleep(30)
+
+
+# ---------------------------------------------------------------- DNS source version check
+
+AGH_RELEASE_URL = "https://api.github.com/repos/AdguardTeam/AdGuardHome/releases/latest"
+AGH_RELEASES_PAGE = "https://github.com/AdguardTeam/AdGuardHome/releases"
+AGH_UPDATE_INTERVAL = 21600
+
+
+def _ver_tuple(value):
+    parts = re.findall(r"\d+", str(value or ""))
+    return tuple(int(x) for x in (parts + ["0", "0", "0"])[:3]) if parts else ()
+
+
+def _agh_update_path(data_dir):
+    return os.path.join(data_dir, "agh_update.json")
+
+
+def read_agh_update(data_dir):
+    try:
+        d = json.load(open(_agh_update_path(data_dir)))
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
+def maybe_agh_update_check(data_dir, force=False, now=None):
+    """Check the latest stable AdGuard Home release when it is the enabled DNS source."""
+    cfg = load_config(data_dir)
+    if str(cfg.get("provider") or "adguard") != "adguard" or not cfg.get("enabled") or not cfg.get("url"):
+        return read_agh_update(data_dir)
+    now = int(now or time.time())
+    prev = read_agh_update(data_dir)
+    if not force and prev and prev.get("checked_at"):
+        retry = 900 if prev.get("ok") is False else AGH_UPDATE_INTERVAL
+        if now - int(prev.get("checked_at") or 0) < retry:
+            return prev
+    current = str(_status(data_dir).get("version") or "").strip()
+    try:
+        req = urllib.request.Request(AGH_RELEASE_URL, headers={
+            "User-Agent": "ARGUS/1.0 (self-hosted ASUS router dashboard)",
+            "Accept": "application/vnd.github+json",
+        })
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.loads(r.read(262144).decode("utf-8", "replace"))
+        latest = str(data.get("tag_name") or "").strip().lstrip("vV")
+        if not latest:
+            raise ValueError("no tag_name in AdGuard Home release response")
+        res = {"checked_at": now, "ok": True, "current": current, "latest": latest,
+               "url": str(data.get("html_url") or AGH_RELEASES_PAGE),
+               "published_at": str(data.get("published_at") or ""), "error": None,
+               "update_available": bool(current and _ver_tuple(latest) > _ver_tuple(current))}
+    except Exception as e:
+        res = dict(prev or {"current": current, "latest": "", "url": AGH_RELEASES_PAGE,
+                            "published_at": "", "update_available": False})
+        res.update({"checked_at": now, "ok": False, "current": current, "error": str(e)[:200]})
+    try:
+        _atomic_write(_agh_update_path(data_dir), json.dumps(res).encode())
+    except Exception:
+        pass
+    return res
+
+
+def project_update_info(data_dir):
+    """Update-tab card for the single enabled DNS source; hidden unless enabled + configured."""
+    cfg = load_config(data_dir)
+    if not cfg.get("enabled") or not cfg.get("url") or str(cfg.get("provider") or "adguard") != "adguard":
+        return {"enabled": False}
+    res = read_agh_update(data_dir) or {}
+    current = str(_status(data_dir).get("version") or res.get("current") or "").strip().lstrip("vV")
+    latest = str(res.get("latest") or "").strip().lstrip("vV")
+    return {
+        "enabled": True,
+        "id": "adguard",
+        "name": "AdGuard Home",
+        "current": current,
+        "latest": latest,
+        "update_available": bool(current and latest and _ver_tuple(latest) > _ver_tuple(current)),
+        "checked_at": res.get("checked_at"),
+        "ok": res.get("ok"),
+        "error": res.get("error"),
+        "url": res.get("url") or AGH_RELEASES_PAGE,
+        "interval": AGH_UPDATE_INTERVAL,
+        "source": "github.com/AdguardTeam/AdGuardHome",
+    }
+
+
+# ---------------------------------------------------------------- read API
+
+def _dict_counts(items, key, limit=10):
+    out = []
+    for it in (items or [])[:limit]:
+        if isinstance(it, dict) and len(it) == 1:
+            k, v = next(iter(it.items()))
+            out.append({key: str(k), "hits": int(v)})
+    return out
+
+
+def _summary_from_stats(stats):
+    queries = int(stats.get("num_dns_queries") or 0)
+    blocked = int(stats.get("num_blocked_filtering") or 0)
+    return {
+        "queries": queries,
+        "blocked": blocked,
+        "block_rate": round((blocked / queries * 100.0), 1) if queries else 0.0,
+        "top_blocked": _dict_counts(stats.get("top_blocked_domains"), "domain", 12),
+        "top_queried": _dict_counts(stats.get("top_queried_domains"), "domain", 12),
+        "top_clients": _dict_counts(stats.get("top_clients"), "client", 12),
+    }
+
+
+def payload(data_dir, search="", client="", verdict="", limit=100, from_ts=None, to_ts=None):
+    """Build the DNS tab payload from cached stats + stored normalized events."""
+    state = public_state(data_dir)
+    cfg = state["config"]
+    out = {
+        "generated_at": int(time.time()),
+        "enabled": bool(cfg.get("enabled")),
+        "config": cfg,
+        "providers": state["providers"],
+        "status": state["status"],
+        "summary": None,
+        "top_blocked": [],
+        "top_queried": [],
+        "top_clients": [],
+        "filters": [],
+        "recent": [],
+        "series": [],
+        "tracked_from": None,
+        "search": search,
+        "client": client,
+        "verdict": verdict,
+    }
+    raw_stats = _meta_get(data_dir, "stats") or "{}"
+    try:
+        stats = json.loads(raw_stats)
+    except Exception:
+        stats = {}
+    if not cfg.get("enabled"):
+        return out
+    summary = _summary_from_stats(stats)
+    out["summary"] = summary
+    out["top_blocked"] = summary["top_blocked"]
+    out["top_queried"] = summary["top_queried"]
+    out["top_clients"] = summary["top_clients"]
+    out["stats_at"] = int(_meta_get(data_dir, "stats_at") or 0)
+    if not os.path.exists(_db_path(data_dir)):
+        return out
+    now = int(time.time())
+    to_ts = int(to_ts or now)
+    from_ts = int(from_ts or (to_ts - DAY))
+    try:
+        con = sqlite3.connect(_db_path(data_dir), timeout=20)
+        con.row_factory = sqlite3.Row
+        try:
+            row = con.execute("SELECT min(ts) FROM dns_queries").fetchone()
+            out["tracked_from"] = row[0] if row else None
+            # Summary distinct-domain count from stored blocked queries.
+            row = con.execute("SELECT count(DISTINCT domain) FROM dns_queries WHERE verdict='blocked'").fetchone()
+            summary["blocked_domains"] = int(row[0] or 0)
+            # Filter/reason breakdown for stored blocked queries.
+            for r in con.execute(
+                    "SELECT coalesce(nullif(filter_name,''), nullif(reason,''), 'Filtered') AS name, count(*) c "
+                    "FROM dns_queries WHERE verdict='blocked' AND ts BETWEEN ? AND ? "
+                    "GROUP BY name ORDER BY c DESC LIMIT 10", (from_ts, to_ts)).fetchall():
+                out["filters"].append({"name": r["name"], "hits": int(r["c"])})
+            # Simple hourly/daily buckets for future charts and the table meta.
+            bucket = 3600 if (to_ts - from_ts) <= 7 * DAY else DAY
+            series = {}
+            for r in con.execute(
+                    "SELECT (ts / ?) * ? AS b, verdict, count(*) c FROM dns_queries "
+                    "WHERE ts BETWEEN ? AND ? GROUP BY b, verdict ORDER BY b", (bucket, bucket, from_ts, to_ts)):
+                series.setdefault(int(r["b"]), {"t": int(r["b"]), "blocked": 0, "rewrite": 0})
+                if r["verdict"] in ("blocked", "rewrite"):
+                    series[int(r["b"])][r["verdict"]] = int(r["c"])
+            out["series"] = [series[k] for k in sorted(series)]
+            where = ["ts BETWEEN ? AND ?"]
+            args = [from_ts, to_ts]
+            if search:
+                q = "%" + str(search).strip().lower() + "%"
+                where.append("(lower(domain) LIKE ? OR client_ip LIKE ? OR lower(client_name) LIKE ? OR lower(rule_text) LIKE ?)")
+                args.extend([q, q, q, q])
+            if client:
+                where.append("client_ip = ?")
+                args.append(str(client).strip())
+            if verdict in ("blocked", "allowed", "rewrite"):
+                where.append("verdict = ?")
+                args.append(verdict)
+            args.append(max(1, min(500, int(limit or 100))))
+            sql = ("SELECT ts,client_ip,client_name,domain,qtype,verdict,reason,filter_name,rule_text,answer,upstream,elapsed_ms "
+                   "FROM dns_queries WHERE " + " AND ".join(where) + " ORDER BY ts DESC LIMIT ?")
+            out["recent"] = [dict(r) for r in con.execute(sql, args).fetchall()]
+        finally:
+            con.close()
+    except Exception:
+        pass
+    return out

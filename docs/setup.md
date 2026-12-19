@@ -252,6 +252,21 @@ Open **Setup** in the dashboard. Status cards at the top show the active connect
 - **WAN exposure (Shodan)**: optional. When on, ARGUS asks Shodan's free InternetDB about the router's public WAN IP about once an hour (or when it changes) and shows open ports, hostnames and CVEs on Overview. Off by default.
 - **Skynet, TAILMON & Merlin updates**: when on, ARGUS reads Skynet's `firewall.sh` version header and TAILMON's `version.txt` on GitHub, plus Asuswrt-Merlin's **Latest release** stable list for the router model, every 6 hours. The **Update** tab shows current and latest versions for ARGUS, Skynet, TAILMON and Asuswrt-Merlin stable firmware, an amber dot when any is behind, and links to each project's release, project or changelog page. ARGUS does not install updates.
 
+### DNS filtering (AdGuard Home; Pi-hole/Diversion coming soon)
+
+Open **Setup → DNS filtering** to connect a DNS filter read-only. The current release supports AdGuard Home; Pi-hole and Diversion are listed as coming soon and their adapter interfaces are planned around the same normalized DNS data.
+
+- **AdGuard Home URL**: base URL of the admin interface (commonly port 3001).
+- **Username / Password**: password is write-only and stored in `data/dns.json` (mode `600`); leave it blank to keep the saved value.
+- **Poll interval**: 15–3600 seconds, default 60.
+- **Raw query retention**: 1–3650 days, default 90.
+- **Store allowed queries**: off by default; blocked and rewrite events are stored, while AdGuard's stats provide total and top-queried figures.
+- **Test connection** checks AdGuard's status and stats endpoints without changing anything.
+
+ARGUS connects to the primary AdGuard instance, not the synced replica, because the replica does not receive query logs or statistics. DNS query logs contain browsing history; keep the dashboard on a trusted LAN or private tailnet.
+
+Only one DNS source can be enabled at a time. When the source is enabled and configured, it also appears on the **Update** tab with its current and latest versions; DNS products that are not integrated or not enabled are not shown there.
+
 ### Access control (optional login)
 
 ARGUS has no login by default. To require a login, open **Setup → Access control**, fill in the admin username and password twice, and click **Enable login**. Passwords are stored as a salted scrypt hash in `data/auth.json` (mode `600`) and are never shown again.

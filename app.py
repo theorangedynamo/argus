@@ -43,6 +43,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import base64
 
 import auth as argus_auth
+import dns_service
 from store import Store, day_floor, DAY, purge_before
 
 DATA = os.environ.get("DATA", "/data")
@@ -1101,7 +1102,7 @@ def fetch_argus_latest():
 
 def maybe_argus_update_check(force=False, now=None):
     """Fetch the latest ARGUS release from GitHub every 6h and compare with APP_VERSION."""
-    if not ARGUS_UPDATE_CHECK:
+    if not ARGUS_UPDATE_CHECK or DEMO:
         return read_argus_update()
     now = int(now or time.time())
     prev = read_argus_update()
@@ -1928,6 +1929,7 @@ def config_payload():
     return {"demo": DEMO, "config": c, "key": key_info(full["ssh_key"]), "skynet_dir_runtime": SKYNET_DIR,
             "status": status, "router": router, "storage": storage_info(), "push": push_info(),
             "router_history": router_history_info(), "shodan": shodan_info(), "skynet_update": skynet_update_info(), "tailmon_update": tailmon_update_info(), "merlin_update": merlin_update_info(),
+            "dns": dns_service.public_state(DATA), "dns_update": dns_service.project_update_info(DATA),
             "argus_version": APP_VERSION, "argus_update": argus_update_info(),
             "tailnet": tailnet_summary(), "guard": tailnet_guard_info()}
 
@@ -5449,6 +5451,25 @@ class Handler(BaseHTTPRequestHandler):
             payload = dict(payload)
             payload["viewer"] = self._viewer()
             self._send(200, json.dumps(payload).encode(), "application/json")
+        elif path == "/api/dns":
+            try:
+                qs = urllib.parse.parse_qs(u.query)
+                try:
+                    from_ts = int(qs["from"][0]) if qs.get("from") and qs["from"][0] else None
+                    to_ts = int(qs["to"][0]) if qs.get("to") and qs["to"][0] else None
+                    limit = int((qs.get("limit") or ["100"])[0])
+                except (ValueError, KeyError):
+                    self._send(400, b'{"error":"bad params"}', "application/json")
+                    return
+                if _bad_range(from_ts, to_ts):
+                    self._send(400, b'{"error":"bad params"}', "application/json")
+                    return
+                self._send(200, json.dumps(dns_service.payload(
+                    DATA, search=(qs.get("search") or [""])[0], client=(qs.get("client") or [""])[0],
+                    verdict=(qs.get("verdict") or [""])[0], limit=limit, from_ts=from_ts, to_ts=to_ts)).encode(),
+                    "application/json")
+            except Exception as e:
+                self._send(500, json.dumps({"error": self._err(e)}).encode(), "application/json")
         elif path == "/api/config":
             try:
                 payload = config_payload()
@@ -5690,6 +5711,21 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, b'{"ok":true}', "application/json",
                        extra_headers=[("Set-Cookie", self._clear_session_cookie_header())])
             return
+        if path == "/api/dns/config":
+            patchd = data.get("config") if isinstance(data.get("config"), dict) else data
+            newcfg, err = dns_service.save_config(DATA, patchd)
+            if err:
+                self._send(400, json.dumps({"ok": False, "error": err}).encode(), "application/json")
+                return
+            self._send(200, json.dumps({"ok": True, "dns": dns_service.public_state(DATA)}).encode(), "application/json")
+            return
+        if path == "/api/dns/test":
+            draft = data.get("config") if isinstance(data.get("config"), dict) else data
+            self._send(200, json.dumps(dns_service.test_connection(DATA, draft)).encode(), "application/json")
+            return
+        if path == "/api/dns/refresh":
+            self._send(200, json.dumps(dns_service.poll_once(DATA, force=True)).encode(), "application/json")
+            return
         if path == "/api/alerts":
             patchd = data.get("config") if isinstance(data.get("config"), dict) else data
             try:
@@ -5850,7 +5886,9 @@ if __name__ == "__main__":
         threading.Thread(target=maybe_skynet_update_check, daemon=True).start()
         threading.Thread(target=maybe_tailmon_update_check, daemon=True).start()
         threading.Thread(target=maybe_merlin_update_check, daemon=True).start()
-    if ARGUS_UPDATE_CHECK:
+    if not DEMO:
+        threading.Thread(target=dns_service.poll_loop, args=(DATA,), daemon=True).start()
+    if ARGUS_UPDATE_CHECK and not DEMO:
         threading.Thread(target=maybe_argus_update_check, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"ARGUS listening on :{PORT}" + (" (debug mode: ARGUS_DEBUG on)" if DEBUG else ""), flush=True)
