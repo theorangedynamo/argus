@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.8 - 2026-12-18
+
+- Update tab now tracks Asuswrt-Merlin stable firmware for the router model, using only the Latest release block on asuswrt-merlin.net (beta and unsupported builds ignored).
+- Adds an Asuswrt-Merlin card with current/latest stable versions, build-suffix comparison, check status and a changelog link.
+- Bug-check fixes: picks the highest stable build if a model has multiple variants, refreshes when the router model or installed firmware changes, handles 3- and 4-digit firmware branches, and shows a clear checks-off state.
+- Setup label and documentation updated for Skynet, TAILMON and Asuswrt-Merlin updates.
+
 ## 1.0.7 - 2026-12-18
 
 - Refresh the ARGUS release check immediately after upgrading so the Update tab never shows an older cached latest version.

@@ -383,6 +383,10 @@ def build(out):
                                  "latest_date": "04/12/2026", "error": None, "update_available": False})
     wjson("tailmon_update.json", {"checked_at": NOW, "ok": True, "installed": "1.4.2", "latest": "1.4.2",
                                   "error": None, "update_available": False})
+    wjson("merlin_update.json", {"checked_at": NOW, "ok": True, "model": "RT-DEMO-AX",
+                                 "installed": "3006.102.9_0", "latest": "3006.102.9_0",
+                                 "filename": "RT-DEMO-AX_3006_102.9_0_nand_squashfs.pkgtb",
+                                 "error": None, "update_available": False})
     tailnet = {
         "backend_state": "Running", "version": "demo-1.0", "available": True, "source": "router-ssh",
         "collected_at": NOW, "router_host": "192.168.50.1", "sample_dt": 60,

@@ -140,17 +140,20 @@
   .rcard .rv { font-size: 15px; font-weight: 600; color: var(--strong); margin-top: 2px; }
   .rcard .rsub { color: var(--muted); font-size: 11.5px; margin-top: 1px; }
   .rcard.wan { flex: 2 1 340px; }
-  .updgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .updgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+  @media (max-width: 1100px) { .updgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   .updcard { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 12px 13px; display: flex; flex-direction: column; gap: 8px; }
   .updcard.stale { border-color: var(--warnLine); background: linear-gradient(180deg, var(--warnBg), var(--panel2) 70%); }
-  .updhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .updhead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .updhead > div { min-width: 0; }
+  .updhead .badge { flex: 0 0 auto; white-space: nowrap; }
   .updname { font-size: 15px; font-weight: 700; color: var(--strong); }
   .updkind { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .7px; margin-top: 1px; }
   .updvers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line3); border-bottom: 1px solid var(--line3); }
   .updvers .k { color: var(--label); font-size: 11px; text-transform: uppercase; letter-spacing: .7px; }
-  .updvers .v { font-size: 17px; font-weight: 700; color: var(--strong); font-variant-numeric: tabular-nums; margin-top: 1px; }
+  .updvers .v { font-size: 13px; font-weight: 700; color: var(--strong); font-variant-numeric: tabular-nums; margin-top: 1px; overflow-wrap: anywhere; }
   .updvers .v.new { color: var(--warnText); }
-  .updmeta { color: var(--muted); font-size: 11.5px; line-height: 1.5; flex: 1; }
+  .updmeta { color: var(--muted); font-size: 11.5px; line-height: 1.5; flex: 1; overflow-wrap: anywhere; }
   .updlink { font-size: 12.5px; font-weight: 600; color: var(--accentText); text-decoration: none; }
   .updlink:hover { text-decoration: underline; }
   .wans { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 4px; }
@@ -1075,9 +1078,9 @@
           <div class="fld"><label for="cf-shodan">WAN exposure (Shodan)</label>
             <label class="chkline"><input id="cf-shodan" type="checkbox"> Check WAN IP against Shodan's free InternetDB</label>
             <div class="hint">When on, ARGUS sends this router's WAN IP to shodan.io about once an hour (or when it changes) and shows the open ports, hostnames and CVEs Shodan saw on the Overview tab.</div></div>
-          <div class="fld"><label for="cf-updatecheck">Skynet &amp; TAILMON updates</label>
-            <label class="chkline"><input id="cf-updatecheck" type="checkbox"> Check their repos for a newer version</label>
-            <div class="hint">When on, ARGUS reads Skynet's firewall.sh header and TAILMON's version.txt on GitHub every 6 hours and flags when a newer version is available. Nothing about your router is sent.</div></div>
+          <div class="fld"><label for="cf-updatecheck">Skynet, TAILMON &amp; Merlin updates</label>
+            <label class="chkline"><input id="cf-updatecheck" type="checkbox"> Check for newer stable versions</label>
+            <div class="hint">When on, ARGUS reads Skynet's firewall.sh header and TAILMON's version.txt on GitHub, and Asuswrt-Merlin's stable download list every 6 hours. It flags newer versions on the Update tab and never installs anything. Nothing about your router is sent.</div></div>
           <div class="fld pull-only"><label for="cf-poll">Snapshot interval (seconds)</label>
             <input id="cf-poll" type="number" min="5" max="3600" placeholder="30">
             <div class="hint">How often the collector snapshots history.db over SSH (5–3600 s).</div></div>
@@ -2012,6 +2015,7 @@ function renderUpdateTab(data) {
   const a = data.argus_update || {};
   const sk = data.skynet_update || {};
   const tm = data.tailmon_update || {};
+  const ml = data.merlin_update || {};
   const router = data.router || {};
   const items = [
     {name: "ARGUS", kind: "Dashboard", current: data.argus_version || a.current || "", latest: a.latest || "",
@@ -2020,6 +2024,8 @@ function renderUpdateTab(data) {
      info: sk, url: sk.url || "https://github.com/Adamm00/IPSet_ASUS", linkLabel: "Project page"},
     {name: "TAILMON", kind: "Router Tailscale tool", current: tm.installed || router.tailmon_version || "", latest: tm.latest || "",
      info: tm, url: tm.url || "https://github.com/ViktorJp/TAILMON/releases", linkLabel: "Release page"},
+    {name: "Asuswrt-Merlin", kind: "Router firmware (stable)", current: ml.installed || router.firmware || "", latest: ml.latest || "",
+     info: ml, url: ml.url || "https://www.asuswrt-merlin.net/changelog", linkLabel: "Changelog"},
   ];
   const upCount = items.filter(it => it.info && it.info.enabled !== false && it.info.update_available).length;
   setUpdateTabDot(upCount > 0);
@@ -2027,9 +2033,10 @@ function renderUpdateTab(data) {
   if (!grid) return;
   grid.innerHTML = items.map(updateCard).join("");
   const meta = $("upd-meta");
-  if (meta) meta.textContent = upCount > 0 ? upCount + " update" + (upCount === 1 ? "" : "s") + " available" : "Everything is up to date";
+  if (meta) meta.textContent = upCount > 0 ? upCount + " update" + (upCount === 1 ? "" : "s") + " available"
+    : ((data.config && data.config.update_check === false) ? "Router update checks are off" : "Everything is up to date");
   const foot = $("upd-foot");
-  if (foot) foot.textContent = (data.config && data.config.update_check === false) ? "Router add-on update checks are turned off in Setup." : "ARGUS checks GitHub and the router's installed versions over SSH; updates are installed from each project or AMTM.";
+  if (foot) foot.textContent = (data.config && data.config.update_check === false) ? "Router update checks are turned off in Setup." : "ARGUS checks GitHub, the router's add-on versions and Asuswrt-Merlin's stable download list; updates are installed from each project, AMTM or the router's Firmware Upgrade page.";
 }
 function renderArgusUpdate(u) {
   const cur = (u && u.current) || "unknown";

@@ -103,6 +103,9 @@ SKYNET_UPDATE_INTERVAL = int(os.environ.get("SKYNET_UPDATE_INTERVAL", "21600"))
 TAILMON_UPDATE_JSON = os.path.join(DATA, "tailmon_update.json")
 TAILMON_UPSTREAM_URL = "https://raw.githubusercontent.com/ViktorJp/TAILMON/main/version.txt"
 TAILMON_UPDATE_INTERVAL = int(os.environ.get("TAILMON_UPDATE_INTERVAL", "21600"))
+MERLIN_UPDATE_JSON = os.path.join(DATA, "merlin_update.json")
+MERLIN_UPSTREAM_URL = "https://www.asuswrt-merlin.net/download"
+MERLIN_UPDATE_INTERVAL = int(os.environ.get("MERLIN_UPDATE_INTERVAL", "21600"))
 PUSH_ARM = os.path.join(DATA, "push_arm.json")
 PUSH_STATUS = os.path.join(DATA, "push_status.json")
 PUSH_INBOX = os.path.join(DATA, "push_inbox")
@@ -954,6 +957,129 @@ def tailmon_update_info():
     }
 
 
+def read_merlin_update():
+    """Read the cached Asuswrt-Merlin stable-release comparison."""
+    try:
+        d = json.load(open(MERLIN_UPDATE_JSON))
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
+def _fw_tuple(v):
+    """Version tuple for firmware builds, including the trailing build suffix."""
+    parts = re.findall(r"\d+", str(v or ""))
+    if not parts:
+        return ()
+    return tuple(int(x) for x in (parts + ["0", "0", "0", "0"])[:4])
+
+
+def installed_merlin_version():
+    """Return (model, firmware) from the latest router snapshot."""
+    try:
+        if os.path.exists(ROUTER_JSON):
+            r = json.load(open(ROUTER_JSON)) or {}
+            return str(r.get("model") or "").strip(), str(r.get("firmware") or "").strip().lstrip("vV")
+    except Exception:
+        pass
+    return "", ""
+
+
+def fetch_merlin_latest(model):
+    """Parse the latest stable Asuswrt-Merlin build for this router model from the download page."""
+    req = urllib.request.Request(MERLIN_UPSTREAM_URL,
+        headers={"User-Agent": "ARGUS/1.0 (self-hosted ASUS router dashboard)", "Accept": "text/html"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        html = r.read(262144).decode("utf-8", "replace")
+    # Only the "Latest release:" block is stable; beta and unsupported blocks are separate.
+    m = re.search(r"Latest release:\s*</p>\s*<pre[^>]*>(.*?)</pre>", html, re.S | re.I)
+    block = m.group(1) if m else ""
+    model_u = model.upper()
+    matches = []
+    for sha, fname in re.findall(r"([0-9a-f]{64})\s+([A-Za-z0-9._-]+)", block):
+        if not fname.upper().startswith(model_u + "_"):
+            continue
+        rest = fname[len(model) + 1:]
+        vm = re.match(r"^(\d{3,4}[._]\d+(?:\.\d+)?(?:_\d+)?)", rest)
+        if vm:
+            version = re.sub(r"^(\d{3,4})_", r"\1.", vm.group(1))
+            matches.append((version, fname))
+    if not matches:
+        raise ValueError("no stable build for model %s in latest release block" % (model or "?"))
+    # If the page lists multiple variants for one model, take the highest stable build.
+    return max(matches, key=lambda item: _fw_tuple(item[0]))
+
+
+def maybe_merlin_update_check(force=False, now=None):
+    """Fetch Asuswrt-Merlin's stable download list every 6h and compare with the router firmware."""
+    now = int(now or time.time())
+    if not cfg().get("update_check"):
+        return read_merlin_update()
+    prev = read_merlin_update()
+    model, installed = installed_merlin_version()
+    if (not force and prev and prev.get("checked_at") and prev.get("installed")
+            and prev.get("model") == model and prev.get("installed") == installed):
+        retry = 900 if prev.get("ok") is False else MERLIN_UPDATE_INTERVAL
+        if now - int(prev.get("checked_at") or 0) < retry:
+            return prev
+    try:
+        if not model:
+            raise ValueError("router model is not known yet")
+        latest, fname = fetch_merlin_latest(model)
+        res = {"checked_at": now, "ok": True, "model": model, "installed": installed,
+               "latest": latest, "filename": fname, "error": None,
+               "update_available": bool(installed and latest and _fw_tuple(latest) > _fw_tuple(installed))}
+    except Exception as e:
+        base = dict(prev or {})
+        if base.get("model") != model:
+            base = {"model": model, "installed": installed, "latest": "", "update_available": False}
+        base.update({"checked_at": now, "ok": False, "error": str(e)[:200],
+                     "model": model, "installed": installed or base.get("installed") or ""})
+        latest = base.get("latest") or ""
+        base["update_available"] = bool(base.get("installed") and latest and
+                                        _fw_tuple(latest) > _fw_tuple(base.get("installed")))
+        res = base
+    try:
+        atomic_write(MERLIN_UPDATE_JSON, json.dumps(res).encode())
+    except Exception:
+        pass
+    return res
+
+
+def merlin_update_info():
+    """Status shape for the Update tab's Asuswrt-Merlin stable firmware row."""
+    c = cfg()
+    if not c.get("update_check"):
+        return {"enabled": False}
+    res = read_merlin_update() or {}
+    model, installed = installed_merlin_version()
+    res_installed = installed or res.get("installed") or ""
+    latest = res.get("latest") or ""
+    fw = str(res_installed or latest)
+    if fw.startswith("3006"):
+        url = "https://www.asuswrt-merlin.net/changelog-3006"
+    elif fw.startswith("386"):
+        url = "https://www.asuswrt-merlin.net/changelog-386"
+    elif fw.startswith("380"):
+        url = "https://www.asuswrt-merlin.net/changelog-380"
+    else:
+        url = "https://www.asuswrt-merlin.net/changelog"
+    return {
+        "enabled": True,
+        "model": res.get("model") or model,
+        "installed": res_installed,
+        "latest": latest,
+        "filename": res.get("filename") or "",
+        "update_available": bool(res_installed and latest and _fw_tuple(latest) > _fw_tuple(res_installed)),
+        "checked_at": res.get("checked_at"),
+        "ok": res.get("ok"),
+        "error": res.get("error"),
+        "interval": MERLIN_UPDATE_INTERVAL,
+        "source": "www.asuswrt-merlin.net/download",
+        "url": url,
+    }
+
+
 def read_argus_update():
     try:
         d = json.load(open(ARGUS_UPDATE_JSON))
@@ -1801,7 +1927,7 @@ def config_payload():
             pass
     return {"demo": DEMO, "config": c, "key": key_info(full["ssh_key"]), "skynet_dir_runtime": SKYNET_DIR,
             "status": status, "router": router, "storage": storage_info(), "push": push_info(),
-            "router_history": router_history_info(), "shodan": shodan_info(), "skynet_update": skynet_update_info(), "tailmon_update": tailmon_update_info(),
+            "router_history": router_history_info(), "shodan": shodan_info(), "skynet_update": skynet_update_info(), "tailmon_update": tailmon_update_info(), "merlin_update": merlin_update_info(),
             "argus_version": APP_VERSION, "argus_update": argus_update_info(),
             "tailnet": tailnet_summary(), "guard": tailnet_guard_info()}
 
@@ -3794,6 +3920,7 @@ def collect_loop():
             try:
                 maybe_skynet_update_check()
                 maybe_tailmon_update_check()
+                maybe_merlin_update_check()
             except Exception:
                 pass
             try:
@@ -3878,6 +4005,7 @@ def collect_loop():
         try:
             maybe_skynet_update_check()
             maybe_tailmon_update_check()
+            maybe_merlin_update_check()
         except Exception:
             pass
         try:
@@ -4181,6 +4309,10 @@ def get_overview(from_ts, to_ts):
         pass
     try:
         payload["tailmon_update"] = tailmon_update_info()
+    except Exception:
+        pass
+    try:
+        payload["merlin_update"] = merlin_update_info()
     except Exception:
         pass
     with _ov_lock:
@@ -5717,6 +5849,7 @@ if __name__ == "__main__":
     if not DEMO:
         threading.Thread(target=maybe_skynet_update_check, daemon=True).start()
         threading.Thread(target=maybe_tailmon_update_check, daemon=True).start()
+        threading.Thread(target=maybe_merlin_update_check, daemon=True).start()
     if ARGUS_UPDATE_CHECK:
         threading.Thread(target=maybe_argus_update_check, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

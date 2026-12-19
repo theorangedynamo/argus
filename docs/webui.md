@@ -185,7 +185,7 @@ Everything you configure from the browser:
 - **Configuration**:
   - two connection-method cards, **PULL** and **PUSH**, that explain what each method covers, including Tailscale;
   - pull fields: router address, SSH port, SSH user, private-key path, Skynet folder, snapshot interval, lists interval;
-  - shared fields: history retention, automatic cleanup, WAN exposure (Shodan), Skynet & TAILMON update checks;
+  - shared fields: history retention, automatic cleanup, WAN exposure (Shodan), Skynet, TAILMON & Merlin update checks;
   - **Test connection**, **Save & apply**, and an optional paste-a-key box (write-only, for trusted networks).
 - **Router pushes to ARGUS** (shown in push mode): agent status, last push, rows sent, push address, **Prepare install command**, the numbered install steps, Tailnet-in-push instructions, **Prepare uninstall command**, and push troubleshooting.
 - **Tailscale access**: Tailscale status, device count, tailnet-only guard and viewer; copyable `tailscale serve` and guard snippets; pull/push instructions; snapshot/socket fallback.
