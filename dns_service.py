@@ -633,8 +633,43 @@ def _summary_from_stats(stats):
     }
 
 
-def payload(data_dir, search="", client="", verdict="", limit=100, from_ts=None, to_ts=None):
+def investigate(data_dir, text=None, ips=None, limit=50, client_names=None):
+    """Return DNS events matching a searched IP/MAC (via its IPs) or free-text query."""
+    if not os.path.exists(_db_path(data_dir)):
+        return []
+    client_names = client_names or {}
+    con = sqlite3.connect(_db_path(data_dir), timeout=20)
+    con.row_factory = sqlite3.Row
+    try:
+        cols = ("ts,client_ip,client_name,domain,qtype,verdict,reason,filter_name,rule_text,answer,upstream")
+        if ips:
+            ips = [str(x) for x in ips if x]
+            if not ips:
+                return []
+            marks = ",".join("?" for _ in ips)
+            rows = con.execute("SELECT " + cols + " FROM dns_queries WHERE client_ip IN (" + marks + ") ORDER BY ts DESC LIMIT ?",
+                               ips + [max(1, min(200, int(limit or 50)))]).fetchall()
+        else:
+            like = "%" + str(text or "").strip().lower() + "%"
+            rows = con.execute(
+                "SELECT " + cols + " FROM dns_queries WHERE lower(domain) LIKE ? OR lower(coalesce(client_name,'')) LIKE ? "
+                "OR client_ip LIKE ? OR lower(coalesce(filter_name,'')) LIKE ? OR lower(coalesce(rule_text,'')) LIKE ? "
+                "OR lower(coalesce(reason,'')) LIKE ? OR lower(coalesce(answer,'')) LIKE ? ORDER BY ts DESC LIMIT ?",
+                (like, like, like, like, like, like, like, max(1, min(200, int(limit or 50))))).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            if not d.get("client_name"):
+                d["client_name"] = client_names.get(d.get("client_ip") or "", "")
+            out.append(d)
+        return out
+    finally:
+        con.close()
+
+
+def payload(data_dir, search="", client="", verdict="", limit=100, from_ts=None, to_ts=None, client_names=None):
     """Build the DNS tab payload from cached stats + stored normalized events."""
+    client_names = client_names or {}
     state = public_state(data_dir)
     cfg = state["config"]
     out = {
@@ -667,6 +702,8 @@ def payload(data_dir, search="", client="", verdict="", limit=100, from_ts=None,
     out["top_blocked"] = summary["top_blocked"]
     out["top_queried"] = summary["top_queried"]
     out["top_clients"] = summary["top_clients"]
+    for c in out["top_clients"]:
+        c["name"] = client_names.get(c.get("client") or "", "") or ""
     out["stats_at"] = int(_meta_get(data_dir, "stats_at") or 0)
     if not os.path.exists(_db_path(data_dir)):
         return out
@@ -679,6 +716,14 @@ def payload(data_dir, search="", client="", verdict="", limit=100, from_ts=None,
         try:
             row = con.execute("SELECT min(ts) FROM dns_queries").fetchone()
             out["tracked_from"] = row[0] if row else None
+            # Map top-client IPs to hostnames using ARGUS clients first, then stored AdGuard names.
+            for c in out["top_clients"]:
+                if not c.get("name"):
+                    row2 = con.execute(
+                        "SELECT client_name FROM dns_queries WHERE client_ip=? AND client_name<>'' LIMIT 1",
+                        (c.get("client") or "",)).fetchone()
+                    if row2 and row2[0]:
+                        c["name"] = row2[0]
             # Summary distinct-domain count from stored blocked queries.
             row = con.execute("SELECT count(DISTINCT domain) FROM dns_queries WHERE verdict='blocked'").fetchone()
             summary["blocked_domains"] = int(row[0] or 0)
@@ -714,6 +759,9 @@ def payload(data_dir, search="", client="", verdict="", limit=100, from_ts=None,
             sql = ("SELECT ts,client_ip,client_name,domain,qtype,verdict,reason,filter_name,rule_text,answer,upstream,elapsed_ms "
                    "FROM dns_queries WHERE " + " AND ".join(where) + " ORDER BY ts DESC LIMIT ?")
             out["recent"] = [dict(r) for r in con.execute(sql, args).fetchall()]
+            for r in out["recent"]:
+                if not r.get("client_name"):
+                    r["client_name"] = client_names.get(r.get("client_ip") or "", "")
         finally:
             con.close()
     except Exception:

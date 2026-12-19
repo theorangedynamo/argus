@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.10 - 2026-12-19
+
+- DNS tab top clients now show the hostname next to each IP, using ARGUS router client/device names and stored AdGuard names as fallback.
+- Recent IoT Blocks now includes a hostname column.
+- Protection tab removes the Router & firmware and Skynet posture cards; versions live on the Update tab.
+- Investigate now searches DNS blocks for IP, MAC and text queries, and results can be filtered by type: Skynet, DNS blocks, AiProtection, Clients, IoT, Apps, Rules, Router events and Tailnet.
+- Installer and Docker image include `dns_service.py` in the source check/copy list.
+
 ## 1.0.9 - 2026-12-19
 
 - New **DNS** tab and read-only AdGuard Home integration: summary cards, top blocked domains, top clients, blocked-by filter/reason, recent query table with search and verdict filters, and Setup → DNS filtering configuration.

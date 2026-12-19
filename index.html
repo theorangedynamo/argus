@@ -452,6 +452,7 @@
   .drawer-body h4 { margin: 14px 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .7px; color: var(--label); }
   .invsearch { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
   .invsearch input { flex: 1 1 260px; background: var(--inputBg); color: var(--text); border: 1px solid var(--line2); border-radius: 4px; padding: 7px 10px; font: inherit; font-size: 13px; }
+  .invsearch select { background: var(--inputBg); color: var(--text); border: 1px solid var(--line2); border-radius: 4px; padding: 7px 8px; font: inherit; font-size: 12.5px; }
   .drawer .tscroll, .drawer table { font-size: 12px; }
   .errbar { display: none; background: var(--badBg); border: 1px solid var(--badLine); color: var(--resultErrText); border-radius: 5px;
             padding: 8px 12px; margin-bottom: 12px; font-size: 13px; }
@@ -889,7 +890,7 @@
     </div>
     <div class="panel">
       <div class="head"><h2>Recent IoT Blocks</h2><span class="meta" id="io-events-meta">–</span></div>
-      <div class="inner"><table><thead><tr><th>time</th><th>source</th><th class="num">port</th><th>proto</th></tr></thead>
+      <div class="inner"><table><thead><tr><th>time</th><th>source</th><th>hostname</th><th class="num">port</th><th>proto</th></tr></thead>
         <tbody id="io-event-rows"></tbody></table></div>
     </div>
   </div>
@@ -1027,14 +1028,26 @@
   <!-- ============================ INVESTIGATE ============================ -->
   <div class="tabpane" id="pane-investigate">
     <div class="panel">
-      <div class="head"><h2>Investigate</h2><span class="meta">search IPs, domains, apps, MACs, device names and Tailscale devices</span></div>
+      <div class="head"><h2>Investigate</h2><span class="meta">search IPs, domains, apps, MACs, device names, DNS blocks and Tailscale devices</span></div>
       <div class="inner">
         <div class="invsearch">
           <input id="inv-q" type="search" placeholder="IP address, domain, app name, MAC, device or Tailscale name…" autocomplete="off">
           <button class="btn primary" id="inv-go" type="button">Search</button>
           <button class="btn" id="inv-clear" type="button">Clear</button>
+          <select id="inv-type" title="Filter results by record type">
+            <option value="">All result types</option>
+            <option value="skynet">Skynet</option>
+            <option value="dns">DNS blocks</option>
+            <option value="aiprotection">AiProtection</option>
+            <option value="clients">Clients</option>
+            <option value="iot">IoT</option>
+            <option value="apps">Apps</option>
+            <option value="rules">Rules &amp; lists</option>
+            <option value="router">Router events</option>
+            <option value="tailnet">Tailnet</option>
+          </select>
         </div>
-        <div id="inv-results" class="about"><div class="empty">Enter an address or name to search ARGUS's history: Skynet events, block lists, AiProtection blocks, DPI apps, clients, Tailscale devices and router events.</div></div>
+        <div id="inv-results" class="about"><div class="empty">Enter an address or name to search ARGUS's history: Skynet events, DNS blocks, block lists, AiProtection blocks, DPI apps, clients, Tailscale devices and router events.</div></div>
       </div>
     </div>
     <div class="panel">
@@ -2182,8 +2195,6 @@ function renderPosture(p) {
   const flagRows = (p.flags || []).map(f => `<div class="postrow"><span>${esc(f.label)}</span>` +
     `<span class="badge ${f.on ? "ok" : "dim"}">${f.on ? "ON" : "off"}</span></div>`).join("");
   const sig = p.signature || {};
-  const rtr = p.router || {};
-  const sk = p.skynet || {};
   const sh = p.shodan || {};
   const shTxt = !sh.enabled ? "disabled" : (sh.status === "not_seen" ? "not seen in Shodan" : (sh.status === "indexed" ? "FOUND — " + ((sh.ports || []).length) + " open port(s)" : (sh.status || "waiting")));
   $("post-body").innerHTML = `
@@ -2194,21 +2205,11 @@ function renderPosture(p) {
       <div class="postrow"><span>Rule set</span><span class="pv">v${esc(sig.rule_version || sig.sig_version || "–")}</span></div>
       <div class="postrow"><span>Rules updated</span><span class="pv">${sig.rule_time ? dateStr(sig.rule_time) : "–"}</span></div>
       <div class="postrow"><span>EULA accepted</span><span class="badge ${p.eula ? "ok" : "dim"}">${p.eula ? "yes" : "no"}</span></div></div>
-    <div class="postcard"><div class="pk">Router &amp; firmware</div>
-      <div class="postrow"><span>Model</span><span class="pv">${esc(rtr.model || "–")}</span></div>
-      <div class="postrow"><span>Firmware</span><span class="pv">${esc(rtr.firmware || "–")}</span></div>
-      <div class="postrow"><span>Uptime</span><span class="pv">${upStr(rtr.uptime)}</span></div>
-      <div class="postrow"><span>Router</span><span class="pv"><a class="qlink" href="https://www.asuswrt-merlin.net/" target="_blank" rel="noopener noreferrer">Asuswrt-Merlin</a></span></div></div>
-    <div class="postcard"><div class="pk">Skynet</div>
-      <div class="postrow"><span>Installed</span><span class="pv">${sk.installed ? "v" + esc(sk.installed) : "–"}</span></div>
-      <div class="postrow"><span>Latest</span><span class="pv">${sk.latest ? "v" + esc(sk.latest) : "–"}</span></div>
-      <div class="postrow"><span>Update</span><span class="badge ${sk.update_available ? "warn" : (sk.installed ? "ok" : "dim")}">${sk.update_available ? "available" : (sk.installed ? "current" : "unknown")}</span></div>
-      <div class="postrow"><span>Project</span><span class="pv"><a class="qlink" href="https://github.com/Adamm00/IPSet_ASUS" target="_blank" rel="noopener noreferrer">Skynet</a></span></div></div>
     <div class="postcard"><div class="pk">WAN exposure</div>
       <div class="postrow"><span>Shodan</span><span class="badge ${sh.status === "indexed" ? "warn" : (sh.status === "not_seen" ? "ok" : "dim")}">${esc(shTxt)}</span></div>
       <div class="postrow"><span>WAN IP</span><span class="pv mono">${esc(sh.wan_ip || "–")}</span></div>
       <div class="postrow"><span>Ports seen</span><span class="pv">${esc((sh.ports || []).join(", ")) || "none"}</span></div></div>`;
-  $("post-note").textContent = "AiProtection mechanisms, signatures, firmware and Skynet status are read from the router (nvram / Trend Micro bwdpi files); nothing on the router is modified.";
+  $("post-note").textContent = "AiProtection mechanisms, signatures and WAN exposure are read from the router (nvram / Trend Micro bwdpi files and Shodan); nothing on the router is modified.";
 }
 function renderProtection(d) {
   setOnline(d.status || {});
@@ -2438,7 +2439,14 @@ function invTable(cols, rows, fmtRow) {
 }
 function investigateHTML(d, compact) {
   if (!d || d.error) return `<div class="empty">${esc((d && d.error) || "no result")}</div>`;
-  const sec = (t, h) => h ? `<h4>${esc(t)}</h4>${h}` : "";
+  const sec = (t, h, type) => h ? `<div class="inv-sec" data-type="${esc(type || "other")}"><h4>${esc(t)}</h4>${h}</div>` : "";
+  const dnsTable = rows => invTable(["time", "device", "domain", "type", "verdict", "filter / rule", "answer"], rows || [], r => {
+    const badge = r.verdict === "blocked" ? '<span class="badge warn">blocked</span>' : (r.verdict === "rewrite" ? '<span class="badge">rewrite</span>' : '<span class="badge ok">allowed</span>');
+    const fr = [r.filter_name, r.rule_text].filter(Boolean).join(" · ") || r.reason || "";
+    const dev = r.client_name ? r.client_name + (r.client_ip ? " (" + r.client_ip + ")" : "") : (r.client_ip || "—");
+    return [esc(dateStr(r.ts)), esc(dev), esc(r.domain), esc(r.qtype || ""), badge, esc(fr), esc(r.answer || "")];
+  });
+  const dnsSec = rows => (rows && rows.length) ? sec("DNS blocks", dnsTable(rows), "dns") : "";
   let h = `<div class="ticker">Result for <b class="mono">${esc(d.q)}</b> · ${esc(d.kind)}</div>`;
   if (d.kind === "ip") {
     const tot = d.totals || {};
@@ -2448,38 +2456,55 @@ function investigateHTML(d, compact) {
       <div class="rcard"><div class="rk">Kinds</div><div class="rv" style="font-size:12px">${Object.entries(tot).map(([k, v]) => `k${esc(k)}: ${fmt(v)}`).join(" · ") || "none"}</div><div class="rsub">Skynet event kinds</div></div></div>`;
     if (d.tailnet) {
       const tn = d.tailnet;
-      if (!tn.found) h += sec("Tailnet", '<div class="ticker">Tailscale tailnet address — no matching device in the current Tailscale snapshot.</div>');
+      if (!tn.found) h += sec("Tailnet", '<div class="ticker">Tailscale tailnet address — no matching device in the current Tailscale snapshot.</div>', "tailnet");
       else {
         const ips = (tn.ips || []).join(", ");
         h += sec("Tailnet device", `<div class="kpi" style="margin-top:8px">
           <div class="rcard"><div class="rk">Device</div><div class="rv">${esc(tn.hostname || "–")}</div><div class="rsub">${esc(tn.dns_name || "")}</div></div>
           <div class="rcard"><div class="rk">Status</div><div class="rv">${tn.online ? '<span class="badge ok">online</span>' : '<span class="badge dim">offline</span>'}</div><div class="rsub">last seen ${esc(dateStr(tn.last_seen))}</div></div>
           <div class="rcard"><div class="rk">Tailnet</div><div class="rv" style="font-size:12px">${esc(ips)}</div><div class="rsub">${esc(tn.os || "OS unknown")}${tn.relay ? " · relay " + esc(tn.relay) : ""}</div></div></div>` +
-          ((tn.routes || []).length ? '<div class="zonelist" style="margin-top:8px">' + tn.routes.map(r => `<span class="chip">${esc(r)}</span>`).join("") + "</div>" : ""));
+          ((tn.routes || []).length ? '<div class="zonelist" style="margin-top:8px">' + tn.routes.map(r => `<span class="chip">${esc(r)}</span>`).join("") + "</div>" : ""), "tailnet");
       }
     }
-    if ((d.filters || []).length) h += sec("Skynet filters that cover this IP", '<div class="zonelist">' + d.filters.map(f => `<span class="chip">${esc(f)}</span>`).join("") + "</div>");
-    h += sec("Top destination ports", invTable(["port", "service", "hits"], d.ports, r => [esc(String(r.dport)), esc(SERVICES[r.dport] || ""), fmt(r.hits)]));
-    h += sec("Recent Skynet events", invTable(["time", "kind", "src", "dst", "port", "proto"], d.recent, r => [esc(dateStr(r.ts)), "k" + esc(r.kind), esc(r.src), esc(r.dst), esc(String(r.dport ?? "–")), esc(proto(r.proto))]));
-    h += sec("AiProtection hits", invTable(["time", "type", "target", "severity"], d.aiprotection, r => [esc(dateStr(r.ts)), esc(AI_NAMES[r.type] || r.type), ql(r.dst), esc(r.severity || "–")]));
-    h += sec("Block-list / rule matches", invTable(["kind", "action", "entry", "target"], d.rules, r => [esc(r.kind), esc(r.action), esc(r.entry), esc(r.target || "")]));
-    if ((d.clients || []).length || (d.iot || []).length) h += sec("Local devices", invTable(["name", "ip", "mac", "source"], (d.clients || []).map(c => ({name: c.name, ip: c.ip, mac: c.mac, src: "clients"})).concat((d.iot || []).map(x => ({name: x.name, ip: x.ip, mac: x.mac, src: "Skynet IoT"}))), r => [esc(r.name || "–"), esc(r.ip || ""), esc(r.mac || ""), esc(r.src)]));
+    if ((d.filters || []).length) h += sec("Skynet filters that cover this IP", '<div class="zonelist">' + d.filters.map(f => `<span class="chip">${esc(f)}</span>`).join("") + "</div>", "skynet");
+    h += sec("Top destination ports", invTable(["port", "service", "hits"], d.ports, r => [esc(String(r.dport)), esc(SERVICES[r.dport] || ""), fmt(r.hits)]), "skynet");
+    h += sec("Recent Skynet events", invTable(["time", "kind", "src", "dst", "port", "proto"], d.recent, r => [esc(dateStr(r.ts)), "k" + esc(r.kind), esc(r.src), esc(r.dst), esc(String(r.dport ?? "–")), esc(proto(r.proto))]), "skynet");
+    h += dnsSec(d.dns);
+    h += sec("AiProtection hits", invTable(["time", "type", "target", "severity"], d.aiprotection, r => [esc(dateStr(r.ts)), esc(AI_NAMES[r.type] || r.type), ql(r.dst), esc(r.severity || "–")]), "aiprotection");
+    h += sec("Block-list / rule matches", invTable(["kind", "action", "entry", "target"], d.rules, r => [esc(r.kind), esc(r.action), esc(r.entry), esc(r.target || "")]), "rules");
+    if ((d.clients || []).length || (d.iot || []).length) h += sec("Local devices", invTable(["name", "ip", "mac", "source"], (d.clients || []).map(c => ({name: c.name, ip: c.ip, mac: c.mac, src: "clients"})).concat((d.iot || []).map(x => ({name: x.name, ip: x.ip, mac: x.mac, src: "Skynet IoT"}))), r => [esc(r.name || "–"), esc(r.ip || ""), esc(r.mac || ""), esc(r.src)]), "clients");
   } else if (d.kind === "mac") {
-    h += sec("Client record", invTable(["name", "ip", "connection", "online", "first seen", "last seen"], d.clients || [], r => [esc(r.name || "–"), esc(r.ip || "–"), esc(r.conn || ""), r.online ? "yes" : "no", esc(dateStr(r.first_seen)), esc(dateStr(r.last_seen))]));
-    h += sec("AiProtection blocks", invTable(["time", "type", "target", "severity"], d.aiprotection || [], r => [esc(dateStr(r.ts)), esc(AI_NAMES[r.type] || r.type), ql(r.dst), esc(r.severity || "–")]));
-    h += sec("Skynet events", invTable(["time", "kind", "src", "dst", "port"], d.events || [], r => [esc(dateStr(r.ts)), "k" + esc(r.kind), esc(r.src), esc(r.dst), esc(String(r.dport ?? "–"))]));
-    h += sec("Skynet IoT registry", invTable(["name", "ip", "mac", "state"], d.iot || [], r => [esc(r.name || "–"), esc(r.ip || ""), esc(r.mac || ""), esc(r.state || "")]));
+    h += sec("Client record", invTable(["name", "ip", "connection", "online", "first seen", "last seen"], d.clients || [], r => [esc(r.name || "–"), esc(r.ip || "–"), esc(r.conn || ""), r.online ? "yes" : "no", esc(dateStr(r.first_seen)), esc(dateStr(r.last_seen))]), "clients");
+    h += dnsSec(d.dns);
+    h += sec("AiProtection blocks", invTable(["time", "type", "target", "severity"], d.aiprotection || [], r => [esc(dateStr(r.ts)), esc(AI_NAMES[r.type] || r.type), ql(r.dst), esc(r.severity || "–")]), "aiprotection");
+    h += sec("Skynet events", invTable(["time", "kind", "src", "dst", "port"], d.events || [], r => [esc(dateStr(r.ts)), "k" + esc(r.kind), esc(r.src), esc(r.dst), esc(String(r.dport ?? "–"))]), "skynet");
+    h += sec("Skynet IoT registry", invTable(["name", "ip", "mac", "state"], d.iot || [], r => [esc(r.name || "–"), esc(r.ip || ""), esc(r.mac || ""), esc(r.state || "")]), "iot");
   } else {
-    h += sec("Tailnet devices", invTable(["device", "tailnet ip", "os", "status", "last seen"], d.tailnet_devices || [], r => [esc(r.hostname || "–") + (r.dns_name ? ` <span class="muted">${esc(r.dns_name)}</span>` : ""), ql(r.ip), esc(r.os || "–"), r.online ? '<span class="badge ok">online</span>' : '<span class="badge dim">offline</span>', esc(dateStr(r.last_seen))]));
-    h += sec("Blocked domains (AiProtection)", invTable(["domain", "blocks"], d.ai_domains || [], r => [ql(r.dst), fmt(r.count)]));
-    h += sec("AiProtection events", invTable(["time", "type", "mac", "target"], d.aiprotection || [], r => [esc(dateStr(r.ts)), esc(AI_NAMES[r.type] || r.type), esc(r.mac || ""), ql(r.dst)]));
-    h += sec("Apps (DPI traffic)", invTable(["app", "category", "mac", "upload", "download"], d.apps || [], r => [esc(r.app), esc(r.cat), esc(r.mac || ""), fmtBytes(r.tx), fmtBytes(r.rx)]));
-    h += sec("Skynet rules / lists", invTable(["kind", "action", "entry", "target"], d.rules || [], r => [esc(r.kind), esc(r.action), esc(r.entry), esc(r.target || "")]));
-    h += sec("Clients", invTable(["name", "ip", "mac", "connection"], d.clients || [], r => [esc(r.name || "–"), ql(r.ip), esc(r.mac), esc(r.conn || "")]));
-    h += sec("Skynet IoT", invTable(["name", "ip", "mac", "state"], d.iot || [], r => [esc(r.name || "–"), esc(r.ip || ""), esc(r.mac || ""), esc(r.state || "")]));
-    h += sec("Router events", invTable(["time", "category", "message"], d.router_events || [], r => [esc(dateStr(r.ts)), esc(r.category), `<span class="evmsg">${esc(r.message || "")}</span>`]));
+    h += sec("Tailnet devices", invTable(["device", "tailnet ip", "os", "status", "last seen"], d.tailnet_devices || [], r => [esc(r.hostname || "–") + (r.dns_name ? ` <span class="muted">${esc(r.dns_name)}</span>` : ""), ql(r.ip), esc(r.os || "–"), r.online ? '<span class="badge ok">online</span>' : '<span class="badge dim">offline</span>', esc(dateStr(r.last_seen))]), "tailnet");
+    h += sec("Blocked domains (AiProtection)", invTable(["domain", "blocks"], d.ai_domains || [], r => [ql(r.dst), fmt(r.count)]), "aiprotection");
+    h += sec("AiProtection events", invTable(["time", "type", "mac", "target"], d.aiprotection || [], r => [esc(dateStr(r.ts)), esc(AI_NAMES[r.type] || r.type), esc(r.mac || ""), ql(r.dst)]), "aiprotection");
+    h += dnsSec(d.dns);
+    h += sec("Apps (DPI traffic)", invTable(["app", "category", "mac", "upload", "download"], d.apps || [], r => [esc(r.app), esc(r.cat), esc(r.mac || ""), fmtBytes(r.tx), fmtBytes(r.rx)]), "apps");
+    h += sec("Skynet rules / lists", invTable(["kind", "action", "entry", "target"], d.rules || [], r => [esc(r.kind), esc(r.action), esc(r.entry), esc(r.target || "")]), "rules");
+    h += sec("Clients", invTable(["name", "ip", "mac", "connection"], d.clients || [], r => [esc(r.name || "–"), ql(r.ip), esc(r.mac), esc(r.conn || "")]), "clients");
+    h += sec("Skynet IoT", invTable(["name", "ip", "mac", "state"], d.iot || [], r => [esc(r.name || "–"), esc(r.ip || ""), esc(r.mac || ""), esc(r.state || "")]), "iot");
+    h += sec("Router events", invTable(["time", "category", "message"], d.router_events || [], r => [esc(dateStr(r.ts)), esc(r.category), `<span class="evmsg">${esc(r.message || "")}</span>`]), "router");
   }
   return h;
+}
+function applyInvestigateFilter(el) {
+  if (!el) return;
+  const type = ($("inv-type") && $("inv-type").value) || "";
+  let shown = 0;
+  el.querySelectorAll(".inv-sec").forEach(sec => {
+    const show = !type || sec.dataset.type === type;
+    sec.hidden = !show;
+    if (show) shown++;
+  });
+  let msg = el.querySelector(".inv-filter-empty");
+  if (type && !shown) {
+    if (!msg) { msg = document.createElement("div"); msg.className = "empty inv-filter-empty"; msg.textContent = "No results of this type."; el.appendChild(msg); }
+  } else if (msg) { msg.remove(); }
 }
 const AI_NAMES = {1: "Botnet / C&C", 2: "Malicious site", 3: "Vulnerability (IPS)"};
 async function runInvestigate(q, targetId) {
@@ -2491,6 +2516,7 @@ async function runInvestigate(q, targetId) {
     const r = await fetch("/api/investigate?q=" + encodeURIComponent(q.trim()), {cache: "no-store"});
     const d = await r.json();
     el.innerHTML = investigateHTML(d, targetId === "drawer-body");
+    applyInvestigateFilter(el);
   } catch (e) { el.innerHTML = `<div class="empty">Search failed: ${esc(String(e))}</div>`; }
 }
 function openDrawer(q) {
@@ -2748,8 +2774,8 @@ function renderIot(d) {
   ).join("") || `<tr><td colspan="5" class="empty">no IoT devices yet</td></tr>`;
   $("io-events-meta").textContent = fmt(d.iot_events_total) + " IoT blocks in window";
   $("io-event-rows").innerHTML = (d.iot_events || []).map(r =>
-    `<tr><td class="muted">${timeStr(r.ts)}</td><td class="mono">${esc(r.src)}</td><td class="num">${esc(String(r.dport ?? "–"))}</td><td class="muted">${esc(proto(r.proto))}</td></tr>`
-  ).join("") || `<tr><td colspan="4" class="empty">no IoT blocks in this window (iotblocked is "${esc(d.iot_blocked_setting || "?")}")</td></tr>`;
+    `<tr><td class="muted">${timeStr(r.ts)}</td><td class="mono">${esc(r.src)}</td><td>${esc(r.name || "–")}</td><td class="num">${esc(String(r.dport ?? "–"))}</td><td class="muted">${esc(proto(r.proto))}</td></tr>`
+  ).join("") || `<tr><td colspan="5" class="empty">no IoT blocks in this window (iotblocked is "${esc(d.iot_blocked_setting || "?")}")</td></tr>`;
 }
 
 /* ---------- SETUP tab ---------- */
@@ -3267,7 +3293,10 @@ function renderDns(d) {
   $("dns-cards").innerHTML = cards.map(([k, v, f]) =>
     `<div class="card"><div class="label">${esc(k)}</div><div class="num" style="font-size:20px">${esc(String(v))}</div><div class="foot">${esc(f)}</div></div>`).join("");
   dnsBars("dns-blocked", d.top_blocked, "domain");
-  dnsBars("dns-clients", d.top_clients, "client");
+  dnsBars("dns-clients", (d.top_clients || []).map(r => ({
+    label: (r.name && r.name !== r.client) ? r.name + " (" + r.client + ")" : (r.client || "—"),
+    hits: r.hits
+  })), "label");
   dnsBars("dns-filters", d.filters, "name");
   const rows = d.recent || [];
   $("dns-rows").innerHTML = rows.length ? rows.map(r => {
@@ -3584,7 +3613,8 @@ let evSearchTimer = 0;
 $("ev-search").addEventListener("input", () => { clearTimeout(evSearchTimer); evSearchTimer = setTimeout(() => { if (EV_DATA) filterEvents(); }, 120); });
 $("inv-go").addEventListener("click", () => { const q = $("inv-q").value.trim(); if (q) { $("inv-results").dataset.searched = "1"; runInvestigate(q, "inv-results"); } });
 $("inv-q").addEventListener("keydown", e => { if (e.key === "Enter") $("inv-go").click(); });
-$("inv-clear").addEventListener("click", () => { $("inv-q").value = ""; delete $("inv-results").dataset.searched; $("inv-results").innerHTML = '<div class="empty">Enter an address or name to search ARGUS\'s history: Skynet events, block lists, AiProtection blocks, DPI apps, clients and router events.</div>'; });
+$("inv-type").addEventListener("change", () => { applyInvestigateFilter($("inv-results")); applyInvestigateFilter($("drawer-body")); });
+$("inv-clear").addEventListener("click", () => { $("inv-q").value = ""; delete $("inv-results").dataset.searched; $("inv-results").innerHTML = '<div class="empty">Enter an address or name to search ARGUS\'s history: Skynet events, DNS blocks, block lists, AiProtection blocks, DPI apps, clients and router events.</div>'; });
 $("drawer-close").addEventListener("click", closeDrawer);
 $("drawer-bg").addEventListener("click", closeDrawer);
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });

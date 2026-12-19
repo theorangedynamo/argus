@@ -7,7 +7,7 @@ Screenshots below use synthetic demo data.
 ## Shared layout
 
 - **Header**: ARGUS wordmark and tagline, the active viewer (LAN or tailnet), the **Dark / Light** theme toggle and the status pill (**PROTECTED**, **LOADING**, **OFFLINE**).
-- **Tabs**: Overview, Traffic, Attackers, Lists & Rules, Activity, IoT, Protection, Apps, Clients, Events, Tailnet, Investigate, Setup, Notify, About.
+- **Tabs**: Overview, Traffic, Attackers, Lists & Rules, Activity, IoT, Protection, DNS, Apps, Clients, Events, Tailnet, Investigate, Update, Setup, Notify, About.
 - **Time range bar**: shared by the data tabs — **24 h**, **7 d**, **30 d**, **90 d** and **From / To** custom dates. Clients, Investigate, Setup, Notify and About hide it; Tailnet uses it for its traffic chart.
 - **Export buttons**: where present, download the current dataset as CSV or JSON for the selected range.
 - **Footer**: tagline, credits for Asuswrt-Merlin and Skynet, and the author link.
@@ -104,14 +104,14 @@ The audit trail:
 The Skynet IoT registry in one place:
 
 - selected IoT devices with online/offline/blocked state;
-- recent IoT-origin blocks;
+- recent IoT-origin blocks with source hostname;
 - a quick way to see whether a device is isolated from WAN traffic and whether it has been hitting blocked destinations.
 
 ## Protection
 
 ![ARGUS Protection tab](screenshots/protection-dark.png)
 
-Trend Micro AiProtection events plus router security posture:
+Trend Micro AiProtection events plus AiProtection posture, signatures/rules and WAN exposure (router/firmware and Skynet versions now live on the Update tab):
 
 - event timeline and totals for AiProtection categories (malicious sites, botnet/C&C, vulnerability protection, etc.);
 - top targeted destinations, clients and categories in the selected range;
@@ -181,6 +181,7 @@ The detail panel can include:
 - whether the address is in Skynet's loaded lists and why it was blocked;
 - related AiProtection events, DPI app usage and router events;
 - matching client records, DHCP leases, IoT state and MAC details;
+- DNS blocks with a result-type filter (All, Skynet, DNS blocks, AiProtection, Clients, IoT, Apps, Rules, Router events, Tailnet);
 - Tailscale device records for tailnet addresses or names;
 - Skynet rule matches and country information.
 

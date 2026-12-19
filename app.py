@@ -2621,6 +2621,25 @@ def load_device_names():
     return dict(names)
 
 
+def dns_client_names():
+    """IP -> hostname/device-name map for the DNS tab, using router clients then device names."""
+    names = load_device_names()
+    try:
+        if _store is not None:
+            con = _store.reader()
+            try:
+                for ip, name, hostname in con.execute("SELECT ip, name, hostname FROM router_clients"):
+                    if ip:
+                        label = (name or hostname or "").strip()
+                        if label:
+                            names[ip] = label
+            finally:
+                con.close()
+    except Exception:
+        pass
+    return names
+
+
 # ---------------------------------------------------------------- ban-list attribution
 def _cidr_lines(path):
     ranges = []
@@ -4627,17 +4646,21 @@ def _ins_iot(con, eff_from, eff_to, detail_ok):
     st = _latest_settings(con)
     events = []
     total = 0
+    names = load_device_names()
+    for d in devices:
+        if d.get("ip") and d.get("name"):
+            names.setdefault(d["ip"], d["name"])
     if detail_ok:
         total = con.execute(
             "SELECT count(*) FROM events WHERE kind = 4 AND ts >= ? AND ts < ?", (eff_from, eff_to)
         ).fetchone()[0]
-        events = [
-            {"ts": ts, "src": ip2str(src), "dport": dport, "proto": proto}
-            for ts, src, dport, proto in con.execute(
+        rows = []
+        for ts, src, dport, proto in con.execute(
                 "SELECT ts, src, dport, proto FROM events WHERE kind = 4 AND ts >= ? AND ts < ? "
-                "ORDER BY ts DESC LIMIT 30", (eff_from, eff_to),
-            )
-        ]
+                "ORDER BY ts DESC LIMIT 30", (eff_from, eff_to)):
+            sip = ip2str(src)
+            rows.append({"ts": ts, "src": sip, "name": names.get(sip, ""), "dport": dport, "proto": proto})
+        events = rows
     return {
         "devices": devices,
         "online": sum(1 for d in devices if d["state"] == "online"),
@@ -4794,7 +4817,8 @@ def investigate(q):
             iot = [dict(r) for r in con.execute("SELECT ip, mac, name, state, blocked FROM skynet_iot WHERE ip = ?", (ip,))]
             out.update({"ip": ip, "country": country_for_int(val), "totals": totals, "first": first, "last": last,
                         "ports": ports, "recent": recent, "aiprotection": ai, "rules": rules, "clients": clients,
-                        "iot": iot, "filters": filters_for_int(val), "name": load_device_names().get(ip, "")})
+                        "iot": iot, "filters": filters_for_int(val), "name": load_device_names().get(ip, ""),
+                        "dns": dns_service.investigate(DATA, ips=[ip], limit=50, client_names=dns_client_names())})
             tn = tailnet_for_ip(ip)
             if tn:
                 out["tailnet"] = dict(tn, found=True)
@@ -4812,7 +4836,9 @@ def investigate(q):
             except Exception:
                 pass
             iot = [dict(r) for r in con.execute("SELECT ip, mac, name, state, blocked FROM skynet_iot WHERE upper(mac) = ?", (mac,))]
-            out.update({"mac": mac, "clients": clients, "aiprotection": ai, "events": ev, "iot": iot})
+            ips = [c.get("ip") for c in clients if c.get("ip")]
+            out.update({"mac": mac, "clients": clients, "aiprotection": ai, "events": ev, "iot": iot,
+                        "dns": dns_service.investigate(DATA, ips=ips, limit=50, client_names=dns_client_names())})
         else:
             like = "%" + q + "%"
             out["kind"] = "text"
@@ -4831,6 +4857,7 @@ def investigate(q):
             out["ai_domains"] = [{"dst": d, "count": int(c)} for d, c in con.execute(
                 "SELECT dst, count(*) c FROM aiprot_events WHERE dst LIKE ? GROUP BY dst ORDER BY c DESC LIMIT 20", (like,))]
             out["tailnet_devices"] = tailnet_search(q)
+            out["dns"] = dns_service.investigate(DATA, text=q, limit=50, client_names=dns_client_names())
         return out
     finally:
         con.close()
@@ -5466,8 +5493,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 self._send(200, json.dumps(dns_service.payload(
                     DATA, search=(qs.get("search") or [""])[0], client=(qs.get("client") or [""])[0],
-                    verdict=(qs.get("verdict") or [""])[0], limit=limit, from_ts=from_ts, to_ts=to_ts)).encode(),
-                    "application/json")
+                    verdict=(qs.get("verdict") or [""])[0], limit=limit, from_ts=from_ts, to_ts=to_ts,
+                    client_names=dns_client_names())).encode(), "application/json")
             except Exception as e:
                 self._send(500, json.dumps({"error": self._err(e)}).encode(), "application/json")
         elif path == "/api/config":
