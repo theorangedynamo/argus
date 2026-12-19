@@ -146,7 +146,7 @@ From the same Setup tab:
 
 - **History retention (days)** — 1 to 3650 days. Default: 365 days. The **Automatic cleanup** checkbox controls whether data older than that is deleted automatically.
 - **WAN exposure (Shodan)** — optional and off by default; sends your router's WAN IP to Shodan's free InternetDB about once an hour.
-- **Skynet updates** — checks GitHub six times a day for a newer Skynet version and flags it in the UI. Nothing about your router is sent.
+- **Skynet & TAILMON updates** — checks GitHub six times a day for newer Skynet and TAILMON versions and flags them on the **Update** tab. Nothing about your router is sent.
 - **Storage & cleanup** — shows database size, event count and data span, and lets you purge old data.
 
 Optional features are covered in [Setup](setup.md):

@@ -236,6 +236,7 @@ Environment variables supply defaults. Values saved from the **Setup** tab live 
 | `COUNTRY_DB_INTERVAL` | `604800` (7 days) | ipdeny country-zone refresh interval. |
 | `SHODAN_INTERVAL` | `3600` | Minimum seconds between Shodan checks. |
 | `SKYNET_UPDATE_INTERVAL` | `21600` (6 hours) | Skynet update check interval. |
+| `TAILMON_UPDATE_INTERVAL` | `21600` (6 hours) | TAILMON update check interval. |
 
 
 ## 5. Setup tab settings
@@ -248,7 +249,7 @@ Open **Setup** in the dashboard. Status cards at the top show the active connect
 - **Automatic cleanup**: when checked, the collector prunes data older than retention each day. Unchecked keeps everything until you purge.
 - **Storage & cleanup**: shows database size and WAL, stored events, oldest/newest data and auto-cleanup state. **Purge old data** deletes rows older than 30, 90, 180, 365, 730, 1825 or a custom number of days, compacts the database and reports freed space.
 - **WAN exposure (Shodan)**: optional. When on, ARGUS asks Shodan's free InternetDB about the router's public WAN IP about once an hour (or when it changes) and shows open ports, hostnames and CVEs on Overview. Off by default.
-- **Skynet updates**: when on, ARGUS reads the version line of Skynet's `firewall.sh` on GitHub every 6 hours and shows an update indicator when a newer version exists. It does not install anything.
+- **Skynet & TAILMON updates**: when on, ARGUS reads Skynet's `firewall.sh` version header and TAILMON's `version.txt` on GitHub every 6 hours. The **Update** tab shows current and latest versions for ARGUS, Skynet and TAILMON, an amber dot when any is behind, and links to each project's release or project page. ARGUS does not install updates.
 
 ### Access control (optional login)
 
@@ -523,4 +524,4 @@ Debug mode logs full tracebacks and returns stack traces in API errors. Leave it
 - Use the tailnet-only guard when exposing ARGUS through Tailscale Serve.
 - ARGUS rejects foreign `Host` headers (DNS rebinding) and cross-site browser writes (all API POSTs require same-origin `application/json`); it also sends CSP, frame-denial and nosniff headers. If you reach it by a custom hostname, add it to `ARGUS_ALLOWED_HOSTS`.
 - Back up `data/` and keep the backup private; it contains local network and block history.
-- The only outbound requests are optional: ipdeny country zones, Skynet update check, Shodan InternetDB when enabled, Tailscale status reads on the router, and notifications through channels you enable. Configure only notification destinations you trust; anyone who can change Notify settings can send alert content there.
+- The only outbound requests are optional: ipdeny country zones, Skynet and TAILMON update checks, ARGUS release check, Shodan InternetDB when enabled, Tailscale status reads on the router, and notifications through channels you enable. Configure only notification destinations you trust; anyone who can change Notify settings can send alert content there.

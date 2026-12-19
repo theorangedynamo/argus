@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.6 - 2026-12-18
+
+- Added a dedicated **Update** tab showing current and latest versions for ARGUS, Skynet and TAILMON, with status badges, check times and links to release/project pages.
+- Added an amber dot on the Update tab when any product is out of date; removed update banners and header pills from Overview.
+- Added TAILMON version detection from the router's `/jffs/scripts/tailmon.sh` and a six-hour TAILMON upstream check.
+- Setup checkbox renamed to **Skynet & TAILMON updates**; docs updated.
+
 ## 1.0.5 - 2026-12-18
 
 - Code review hardening: rightmost-hop XFF handling and per-peer login throttle, Turnstile gate on POSTs, bounded gzip push decompression, atomic temp files and locked config writes, handler timeout, random push inbox names.

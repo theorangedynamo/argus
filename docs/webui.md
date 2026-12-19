@@ -32,7 +32,7 @@ The landing page answers "what is happening on my network right now?" for the se
 - **Top lists**: top source IPs, countries, destination ports and recent blocks. Inbound sources carry a country label and the Skynet reason that blocked them (malware feed, country zone, manual rule, etc.).
 - **Router strip**: model, firmware version, uptime, LAN address and live WAN details (interface, protocol, IP, gateway, DNS, connected/active badges; dual-WAN failover or load-balance when configured).
 - **WAN exposure (Shodan)**: only shown when enabled in Setup. Displays the router's public IP, whether Shodan has a record, open ports, hostnames, CPEs, tags and CVEs, with a **Check now** button.
-- **Skynet update banner**: appears when the six-hourly check finds a newer Skynet `firewall.sh` than the router reports.
+- **No update banner on Overview**: update status lives on the **Update** tab. The event strip shows the installed Skynet and TAILMON versions.
 - **Refresh**: the collector updates from the router and the page polls the API; the status pill reflects whether the data is fresh.
 
 ## Traffic
@@ -185,7 +185,7 @@ Everything you configure from the browser:
 - **Configuration**:
   - two connection-method cards, **PULL** and **PUSH**, that explain what each method covers, including Tailscale;
   - pull fields: router address, SSH port, SSH user, private-key path, Skynet folder, snapshot interval, lists interval;
-  - shared fields: history retention, automatic cleanup, WAN exposure (Shodan), Skynet update check;
+  - shared fields: history retention, automatic cleanup, WAN exposure (Shodan), Skynet & TAILMON update checks;
   - **Test connection**, **Save & apply**, and an optional paste-a-key box (write-only, for trusted networks).
 - **Router pushes to ARGUS** (shown in push mode): agent status, last push, rows sent, push address, **Prepare install command**, the numbered install steps, Tailnet-in-push instructions, **Prepare uninstall command**, and push troubleshooting.
 - **Tailscale access**: Tailscale status, device count, tailnet-only guard and viewer; copyable `tailscale serve` and guard snippets; pull/push instructions; snapshot/socket fallback.

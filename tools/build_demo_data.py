@@ -359,6 +359,7 @@ def build(out):
     })
     wjson("router.json", {
         "model": "RT-DEMO-AX", "firmware": "3006.102.9_0", "uptime": 142560, "skynet_version": "9.1.3",
+        "tailmon_version": "1.4.2",
         "lan_ip": "192.168.50.1", "lan_proto": "static", "wan_mode": "failover", "wan_mode_raw": "fo",
         "dualwan": [1],
         "wans": [
@@ -380,6 +381,8 @@ def build(out):
                           "tags": ["web"], "vulns": []})
     wjson("skynet_update.json", {"checked_at": NOW, "ok": True, "installed": "9.1.3", "latest": "9.1.3",
                                  "latest_date": "04/12/2026", "error": None, "update_available": False})
+    wjson("tailmon_update.json", {"checked_at": NOW, "ok": True, "installed": "1.4.2", "latest": "1.4.2",
+                                  "error": None, "update_available": False})
     tailnet = {
         "backend_state": "Running", "version": "demo-1.0", "available": True, "source": "router-ssh",
         "collected_at": NOW, "router_host": "192.168.50.1", "sample_dt": 60,

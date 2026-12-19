@@ -100,6 +100,9 @@ ARGUS_UPDATE_CHECK = os.environ.get("ARGUS_UPDATE_CHECK", "1").strip().lower() n
 ARGUS_UPDATE_URL = os.environ.get("ARGUS_UPDATE_URL", "https://api.github.com/repos/theorangedynamo/argus/releases/latest")
 SKYNET_UPSTREAM_URL = "https://raw.githubusercontent.com/Adamm00/IPSet_ASUS/master/firewall.sh"
 SKYNET_UPDATE_INTERVAL = int(os.environ.get("SKYNET_UPDATE_INTERVAL", "21600"))
+TAILMON_UPDATE_JSON = os.path.join(DATA, "tailmon_update.json")
+TAILMON_UPSTREAM_URL = "https://raw.githubusercontent.com/ViktorJp/TAILMON/main/version.txt"
+TAILMON_UPDATE_INTERVAL = int(os.environ.get("TAILMON_UPDATE_INTERVAL", "21600"))
 PUSH_ARM = os.path.join(DATA, "push_arm.json")
 PUSH_STATUS = os.path.join(DATA, "push_status.json")
 PUSH_INBOX = os.path.join(DATA, "push_inbox")
@@ -845,6 +848,109 @@ def skynet_update_info():
         "error": res.get("error"),
         "interval": SKYNET_UPDATE_INTERVAL,
         "source": "raw.githubusercontent.com/Adamm00/IPSet_ASUS",
+        "url": "https://github.com/Adamm00/IPSet_ASUS",
+    }
+
+
+def read_tailmon_update():
+    """Read the cached TAILMON update comparison written by the last check."""
+    try:
+        d = json.load(open(TAILMON_UPDATE_JSON))
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
+def _probe_router_tailmon_version():
+    """Fallback SSH probe for TAILMON when router.json predates this field."""
+    try:
+        p = subprocess.run(
+            ssh_base() + [r"grep -m1 '^version=' /jffs/scripts/tailmon.sh 2>/dev/null | cut -d= -f2 | tr -d '\"'"],
+            capture_output=True, timeout=12)
+        m = re.search(r"(\d{1,2}(?:\.\d{1,2}){1,2})", p.stdout.decode("utf-8", "replace"))
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return ""
+
+
+def installed_tailmon_version():
+    """Installed TAILMON version: router snapshot first, then cached update check."""
+    try:
+        if os.path.exists(ROUTER_JSON):
+            v = str((json.load(open(ROUTER_JSON)) or {}).get("tailmon_version") or "").strip().lstrip("vV")
+            if v:
+                return v
+    except Exception:
+        pass
+    try:
+        res = read_tailmon_update() or {}
+        return str(res.get("installed") or "").strip().lstrip("vV")
+    except Exception:
+        return ""
+
+
+def fetch_tailmon_latest():
+    """Fetch TAILMON's upstream version.txt and return its normalized version."""
+    req = urllib.request.Request(TAILMON_UPSTREAM_URL,
+        headers={"User-Agent": "ARGUS/1.0 (self-hosted ASUS router dashboard)", "Accept": "text/plain"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        txt = r.read(4096).decode("utf-8", "replace")
+    m = re.search(r"(\d{1,2}(?:\.\d{1,2}){1,2})", txt)
+    if not m:
+        raise ValueError("no version in upstream TAILMON version.txt")
+    return m.group(1)
+
+
+def maybe_tailmon_update_check(force=False, now=None):
+    """Fetch ViktorJp/TAILMON version.txt every 6h and compare with the router's installed version."""
+    now = int(now or time.time())
+    if not cfg().get("update_check"):
+        return read_tailmon_update()
+    prev = read_tailmon_update()
+    if not force and prev and prev.get("checked_at") and prev.get("installed"):
+        retry = 900 if prev.get("ok") is False else TAILMON_UPDATE_INTERVAL
+        if now - int(prev.get("checked_at") or 0) < retry:
+            return prev
+    installed = installed_tailmon_version()
+    if not installed:
+        installed = _probe_router_tailmon_version()
+    try:
+        latest = fetch_tailmon_latest()
+        res = {"checked_at": now, "ok": True, "installed": installed, "latest": latest, "error": None,
+               "update_available": bool(installed and _ver_tuple(latest) > _ver_tuple(installed))}
+    except Exception as e:
+        res = dict(prev or {"installed": installed, "latest": "", "update_available": False})
+        res.update({"checked_at": now, "ok": False, "error": str(e)[:200]})
+        if installed and not res.get("installed"):
+            res["installed"] = installed
+    try:
+        atomic_write(TAILMON_UPDATE_JSON, json.dumps(res).encode())
+    except Exception:
+        pass
+    return res
+
+
+def tailmon_update_info():
+    """Status shape for the Overview/Setup TAILMON version and update indicator."""
+    c = cfg()
+    if not c.get("update_check"):
+        return {"enabled": False}
+    res = read_tailmon_update() or {}
+    installed = installed_tailmon_version() or res.get("installed") or ""
+    latest = res.get("latest") or ""
+    return {
+        "enabled": True,
+        "installed": installed,
+        "latest": latest,
+        "update_available": bool(installed and latest and _ver_tuple(latest) > _ver_tuple(installed)),
+        "checked_at": res.get("checked_at"),
+        "ok": res.get("ok"),
+        "error": res.get("error"),
+        "interval": TAILMON_UPDATE_INTERVAL,
+        "source": "raw.githubusercontent.com/ViktorJp/TAILMON",
+        "url": ("https://github.com/ViktorJp/TAILMON/releases/tag/v" + latest) if latest else "https://github.com/ViktorJp/TAILMON/releases",
     }
 
 
@@ -1688,12 +1794,14 @@ def config_payload():
     if os.path.exists(ROUTER_JSON):
         try:
             r = json.load(open(ROUTER_JSON))
-            router = {"model": r.get("model"), "firmware": r.get("firmware")}
+            router = {"model": r.get("model"), "firmware": r.get("firmware"),
+                      "skynet_version": r.get("skynet_version") or "",
+                      "tailmon_version": r.get("tailmon_version") or ""}
         except Exception:
             pass
     return {"demo": DEMO, "config": c, "key": key_info(full["ssh_key"]), "skynet_dir_runtime": SKYNET_DIR,
             "status": status, "router": router, "storage": storage_info(), "push": push_info(),
-            "router_history": router_history_info(), "shodan": shodan_info(), "skynet_update": skynet_update_info(),
+            "router_history": router_history_info(), "shodan": shodan_info(), "skynet_update": skynet_update_info(), "tailmon_update": tailmon_update_info(),
             "argus_version": APP_VERSION, "argus_update": argus_update_info(),
             "tailnet": tailnet_summary(), "guard": tailnet_guard_info()}
 
@@ -2196,6 +2304,7 @@ def router_info_cmd():
         "[ -z \"$sk\" ] && for d in /tmp/mnt/*/skynet; do [ -f \"$d/history.db\" ] && sk=\"$d\" && break; done; "
         "echo \"skynetloc=$sk\"; "
         "echo \"skynetver=$(grep -m1 -oE 'v[0-9]{1,2}(\\.[0-9]{1,2}){1,2}' /jffs/scripts/firewall 2>/dev/null)\"; "
+        "echo \"tailmonver=$(grep -m1 '^version=' /jffs/scripts/tailmon.sh 2>/dev/null | cut -d= -f2 | tr -d '\"')\"; "
         "for v in " + " ".join(WAN_NVRAM) + "; do printf '%s=%s\\n' \"$v\" \"$(nvram get $v 2>/dev/null)\"; done; "
         "echo \"uptime=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)\"; "
         "echo '@@ROUTES@@'; "
@@ -2270,6 +2379,7 @@ def parse_router_info(text):
     return g("skynetloc"), {
         "model": model, "firmware": fw, "uptime": uptime,
         "skynet_version": g("skynetver").lstrip("vV"),
+        "tailmon_version": g("tailmonver").lstrip("vV").strip(),
         "lan_ip": g("lan_ipaddr"), "lan_proto": g("lan_proto"),
         "wan_mode": mode, "wan_mode_raw": mode_raw, "dualwan": dual,
         "wans": wans, "ddns": ddns, "routes": routes,
@@ -3683,6 +3793,7 @@ def collect_loop():
                 pass
             try:
                 maybe_skynet_update_check()
+                maybe_tailmon_update_check()
             except Exception:
                 pass
             try:
@@ -3766,6 +3877,7 @@ def collect_loop():
             pass
         try:
             maybe_skynet_update_check()
+            maybe_tailmon_update_check()
         except Exception:
             pass
         try:
@@ -4065,6 +4177,10 @@ def get_overview(from_ts, to_ts):
         pass
     try:
         payload["skynet_update"] = skynet_update_info()
+    except Exception:
+        pass
+    try:
+        payload["tailmon_update"] = tailmon_update_info()
     except Exception:
         pass
     with _ov_lock:
@@ -5600,6 +5716,7 @@ if __name__ == "__main__":
     threading.Thread(target=collect_loop, daemon=True).start()
     if not DEMO:
         threading.Thread(target=maybe_skynet_update_check, daemon=True).start()
+        threading.Thread(target=maybe_tailmon_update_check, daemon=True).start()
     if ARGUS_UPDATE_CHECK:
         threading.Thread(target=maybe_argus_update_check, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

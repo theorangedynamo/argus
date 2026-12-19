@@ -113,7 +113,7 @@
   /* tabs */
   .tabs { display: flex; gap: 3px; flex-wrap: wrap; margin-bottom: 12px; }
   .tabs button { background: var(--tab); color: var(--tabText); border: 1px solid var(--line2); border-bottom: 2px solid transparent;
-                 border-radius: 5px 5px 0 0; padding: 8px 9px; font: inherit; font-size: 12.5px; cursor: pointer; letter-spacing: .4px;
+                 border-radius: 5px 5px 0 0; padding: 8px 6px; font: inherit; font-size: 12.5px; cursor: pointer; letter-spacing: .4px;
                  flex: 1 0 auto; text-align: center; }
   .tabs button:hover { color: var(--strong); background: var(--tabHover); }
   .tabs button.active { background: var(--tabActive); color: var(--tabActiveText); border-color: var(--line2); border-bottom-color: var(--cyan); font-weight: 600; }
@@ -140,6 +140,19 @@
   .rcard .rv { font-size: 15px; font-weight: 600; color: var(--strong); margin-top: 2px; }
   .rcard .rsub { color: var(--muted); font-size: 11.5px; margin-top: 1px; }
   .rcard.wan { flex: 2 1 340px; }
+  .updgrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .updcard { background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 12px 13px; display: flex; flex-direction: column; gap: 8px; }
+  .updcard.stale { border-color: var(--warnLine); background: linear-gradient(180deg, var(--warnBg), var(--panel2) 70%); }
+  .updhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .updname { font-size: 15px; font-weight: 700; color: var(--strong); }
+  .updkind { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .7px; margin-top: 1px; }
+  .updvers { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line3); border-bottom: 1px solid var(--line3); }
+  .updvers .k { color: var(--label); font-size: 11px; text-transform: uppercase; letter-spacing: .7px; }
+  .updvers .v { font-size: 17px; font-weight: 700; color: var(--strong); font-variant-numeric: tabular-nums; margin-top: 1px; }
+  .updvers .v.new { color: var(--warnText); }
+  .updmeta { color: var(--muted); font-size: 11.5px; line-height: 1.5; flex: 1; }
+  .updlink { font-size: 12.5px; font-weight: 600; color: var(--accentText); text-decoration: none; }
+  .updlink:hover { text-decoration: underline; }
   .wans { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 4px; }
   .wanblk { flex: 1 1 240px; min-width: 220px; }
   .wanline { display: flex; gap: 5px; align-items: center; flex-wrap: wrap; }
@@ -438,7 +451,7 @@
   @media (max-width: 880px) {
     .wrap { padding: 12px 10px 32px; }
     .cards { grid-template-columns: repeat(2, minmax(0,1fr)); }
-    .grid2, .grid3, .mapwrap { grid-template-columns: minmax(0, 1fr); }
+    .grid2, .grid3, .mapwrap, .updgrid { grid-template-columns: minmax(0, 1fr); }
     .grid2 > *, .grid3 > *, .mapwrap > * { min-width: 0; }
     .panel { min-width: 0; }
     .hero { min-height: 0; padding: 12px 10px; }
@@ -535,8 +548,6 @@
     <div class="hero-right">
       <div class="pill version" id="pill-version" title="Current ARGUS version">ARGUS</div>
       <button type="button" class="pill logout" id="pill-logout" hidden title="Sign out">Logout</button>
-      <button type="button" class="pill update argus-update" id="pill-argus-update" hidden title="A newer ARGUS version is available — click for update steps" aria-label="ARGUS update available">!</button>
-      <div class="pill update" id="pill-update" hidden title="A newer Skynet version is available — see Overview"><span class="dot"></span><span>UPDATE</span></div>
       <div class="pill viewer" id="pill-viewer" hidden title="Who ARGUS sees as the current viewer"><span id="viewer-txt"></span></div>
       <div class="themepick" role="group" aria-label="Color theme">
         <button type="button" data-theme-set="dark" class="active" aria-pressed="true" title="Dark theme">☾ Dark</button>
@@ -565,6 +576,7 @@
     <button data-tab="events">Events</button>
     <button data-tab="tailnet">Tailnet</button>
     <button data-tab="investigate">Investigate</button>
+    <button data-tab="update">Update<span class="tabdot" id="tabdot-update" hidden title="A newer version is available"></span></button>
     <button data-tab="setup">Setup</button>
     <button data-tab="notify">Notify</button>
     <button data-tab="about">About</button>
@@ -590,7 +602,6 @@
 
   <!-- ============================ OVERVIEW ============================ -->
   <div class="tabpane active" id="pane-overview">
-    <div id="skynet-update-banner" class="ubar" hidden></div>
     <div class="rstrip" id="router-strip">
       <div class="rcard"><div class="rk">Router</div><div class="rv" id="r-model">–</div><div class="rsub" id="r-sub"></div></div>
       <div class="rcard"><div class="rk">Firmware</div><div class="rv" id="r-fw">–</div><div class="rsub" id="r-up"></div></div>
@@ -629,6 +640,7 @@
       <div><div class="k">Snapshot</div><div class="v" id="s-snap">–</div></div>
       <div><div class="k">Retention</div><div class="v" id="s-ret">–</div></div>
       <div><div class="k">Skynet</div><div class="v" id="s-skynet-ver">–</div></div>
+      <div><div class="k">TAILMON</div><div class="v" id="s-tailmon-ver">–</div></div>
     </div>
 
     <div class="panel">
@@ -1000,6 +1012,18 @@
   </aside>
   <div class="drawer-bg" id="drawer-bg" hidden></div>
 
+  <!-- ============================ UPDATE ============================ -->
+  <div class="tabpane" id="pane-update">
+    <div class="panel">
+      <div class="head"><h2>Software updates</h2><span class="meta" id="upd-meta">–</span></div>
+      <div class="inner">
+        <div class="ticker" style="margin:0 0 12px">ARGUS checks each project's upstream version every 6 hours. ARGUS is read-only and never installs updates.</div>
+        <div class="updgrid" id="upd-grid"></div>
+        <div class="ticker" id="upd-foot"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ============================ SETUP ============================ -->
   <div class="tabpane" id="pane-setup">
     <div class="panel">
@@ -1051,9 +1075,9 @@
           <div class="fld"><label for="cf-shodan">WAN exposure (Shodan)</label>
             <label class="chkline"><input id="cf-shodan" type="checkbox"> Check WAN IP against Shodan's free InternetDB</label>
             <div class="hint">When on, ARGUS sends this router's WAN IP to shodan.io about once an hour (or when it changes) and shows the open ports, hostnames and CVEs Shodan saw on the Overview tab.</div></div>
-          <div class="fld"><label for="cf-updatecheck">Skynet updates</label>
-            <label class="chkline"><input id="cf-updatecheck" type="checkbox"> Check Skynet's repo for a newer version</label>
-            <div class="hint">When on, ARGUS reads the version header of Skynet's firewall.sh on GitHub every 6 hours and flags when a newer version is available. Nothing about your router is sent.</div></div>
+          <div class="fld"><label for="cf-updatecheck">Skynet &amp; TAILMON updates</label>
+            <label class="chkline"><input id="cf-updatecheck" type="checkbox"> Check their repos for a newer version</label>
+            <div class="hint">When on, ARGUS reads Skynet's firewall.sh header and TAILMON's version.txt on GitHub every 6 hours and flags when a newer version is available. Nothing about your router is sent.</div></div>
           <div class="fld pull-only"><label for="cf-poll">Snapshot interval (seconds)</label>
             <input id="cf-poll" type="number" min="5" max="3600" placeholder="30">
             <div class="hint">How often the collector snapshots history.db over SSH (5–3600 s).</div></div>
@@ -1565,7 +1589,7 @@ const SERIES = [["in", COL.cyan, "Inbound"], ["out", COL.green, "Outbound"], ["i
                 ["iot", COL.purple, "IoT"], ["list", COL.orange, "Firewall / List drops"]];
 const SERIES_BYTES = [["in", COL.cyan, "Inbound"], ["out", COL.green, "Outbound"], ["list", COL.orange, "Firewall / List drops"]];
 const SERIES_GROWTH = [["ips", COL.cyan, "IPs banned"], ["ranges", COL.orange, "Ranges banned"]];
-const TABS = ["overview", "traffic", "attackers", "lists", "activity", "iot", "protection", "apps", "clients", "events", "tailnet", "investigate", "setup", "notify", "about"];
+const TABS = ["overview", "traffic", "attackers", "lists", "activity", "iot", "protection", "apps", "clients", "events", "tailnet", "investigate", "update", "setup", "notify", "about"];
 const RANGE_SECS = { "24h": 86400, "7d": 7 * 86400, "30d": 30 * 86400, "90d": 90 * 86400 };
 const RANGE_LABELS = { "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days", "90d": "Last 90 days", "custom": "Custom range" };
 const $ = id => document.getElementById(id);
@@ -1649,7 +1673,7 @@ function syncRangeControls() {
   document.querySelectorAll("#tabs button").forEach(b => b.classList.toggle("active", b.dataset.tab === curTab));
   document.querySelectorAll(".tabpane").forEach(p => p.classList.toggle("active", p.id === "pane-" + curTab));
   const rb = document.querySelector(".rangebar");
-  if (rb) rb.style.display = (curTab === "about" || curTab === "setup" || curTab === "notify" || curTab === "investigate" || curTab === "clients") ? "none" : "";
+  if (rb) rb.style.display = (curTab === "about" || curTab === "setup" || curTab === "notify" || curTab === "investigate" || curTab === "clients" || curTab === "update") ? "none" : "";
 }
 function overviewQuery() {
   if (rangeState.mode === "custom" && Number.isFinite(rangeState.from) && Number.isFinite(rangeState.to)) return `?from=${rangeState.from}&to=${rangeState.to}`;
@@ -1933,40 +1957,88 @@ async function refreshShodan() {
   } catch (e) { alert("Shodan check failed: " + e); }
   finally { b.disabled = false; b.textContent = old; }
 }
-/* ---------- Skynet update availability ---------- */
-function renderSkynetUpdate(u) {
-  const pill = $("pill-update"), bnr = $("skynet-update-banner"), ver = $("s-skynet-ver");
-  const up = !!(u && u.enabled && u.update_available);
-  if (pill) pill.hidden = !up;
-  if (ver) {
-    if (!u || !u.enabled) { ver.textContent = "check off"; ver.className = "v muted"; }
-    else if (!u.installed) { ver.textContent = "version unknown"; ver.className = "v muted"; }
-    else if (up) { ver.textContent = "v" + u.installed + " → v" + u.latest; ver.className = "v st-upd"; }
-    else if (!u.latest || u.ok !== true) { ver.textContent = "v" + u.installed + " · " + (u.ok === false ? "check failed" : "checking…"); ver.className = "v muted"; }
-    else { ver.textContent = "v" + u.installed + " · up to date"; ver.className = "v st-ok"; }
-  }
-  if (!bnr) return;
-  if (!up) { bnr.hidden = true; bnr.innerHTML = ""; return; }
-  const when = u.checked_at ? new Date(u.checked_at * 1000).toLocaleString("en-US", {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit", hour12:false}) : "—";
-  const dt = u.latest_date ? " (" + u.latest_date + ")" : "";
-  bnr.hidden = false;
-  bnr.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5 22 20H2L12 3.5Z"/><line x1="12" y1="9.8" x2="12" y2="14"/><circle cx="12" cy="17" r=".7" fill="currentColor"/></svg>' +
-    '<div><b>Skynet update available — installed v' + esc(u.installed) + ', latest v' + esc(u.latest) + esc(dt) + '.</b> ' +
-    'Update on your router (ARGUS is read-only): <code class="ub-cmd">sh /jffs/scripts/firewall update</code> or Skynet WebUI → Updates.' +
-    '<div class="ub-links">Checked ' + esc(when) + ' · source: ' + esc(u.source || "GitHub · IPSet_ASUS") + ' · ARGUS checks every ' + Math.round((u.interval || 21600) / 3600) + ' h</div></div>';
+/* ---------- Router add-on update availability (Skynet + TAILMON) ---------- */
+function addonVerText(u) {
+  if (!u || !u.enabled) return "check off";
+  if (!u.installed) return "version unknown";
+  if (u.update_available) return "v" + u.installed + " → v" + u.latest;
+  if (!u.latest || u.ok !== true) return "v" + u.installed + " · " + (u.ok === false ? "check failed" : "checking…");
+  return "v" + u.installed + " · up to date";
+}
+function addonVerClass(u) {
+  if (!u || !u.enabled || !u.installed) return "v muted";
+  if (u.update_available) return "v st-upd";
+  if (!u.latest || u.ok !== true) return "v muted";
+  return "v st-ok";
+}
+function addonCheckedWhen(u) {
+  return u && u.checked_at ? new Date(u.checked_at * 1000).toLocaleString("en-US", {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit", hour12:false}) : "—";
+}
+function renderAddonVersions(sk, tm) {
+  const skv = $("s-skynet-ver");
+  if (skv) { skv.textContent = addonVerText(sk); skv.className = addonVerClass(sk); }
+  const tmv = $("s-tailmon-ver");
+  if (tmv) { tmv.textContent = addonVerText(tm); tmv.className = addonVerClass(tm); }
+}
+function setUpdateTabDot(up) {
+  const dot = $("tabdot-update");
+  if (!dot) return;
+  dot.hidden = !up;
+  dot.title = up ? "A newer version is available" : "";
+}
+function updateCard(item) {
+  const info = item.info || {};
+  const enabled = info.enabled !== false;
+  const up = !!(enabled && info.update_available);
+  let badge = '<span class="badge ok">Up to date</span>';
+  if (up) badge = '<span class="badge warn">Update available</span>';
+  else if (!enabled) badge = '<span class="badge dim">Checks off</span>';
+  else if (info.ok === false) badge = '<span class="badge dim">Check failed</span>';
+  else if (!item.latest) badge = '<span class="badge dim">Not checked yet</span>';
+  const curTxt = item.current ? "v" + item.current : "—";
+  const latestTxt = item.latest ? "v" + item.latest : "—";
+  const checked = info.checked_at ? addonCheckedWhen(info) : "—";
+  const meta = "Checked " + checked + (info.source ? " · " + info.source : "");
+  return '<div class="updcard' + (up ? " stale" : "") + '">' +
+    '<div class="updhead"><div><div class="updname">' + esc(item.name) + '</div><div class="updkind">' + esc(item.kind) + '</div></div>' + badge + '</div>' +
+    '<div class="updvers"><div><div class="k">Current version</div><div class="v">' + esc(curTxt) + '</div></div>' +
+    '<div><div class="k">Latest version</div><div class="v' + (up ? " new" : "") + '">' + esc(latestTxt) + '</div></div></div>' +
+    '<div class="updmeta">' + esc(meta) + (info.error ? '<br>Error: ' + esc(info.error) : '') + '</div>' +
+    (item.url ? '<a class="updlink" href="' + esc(item.url) + '" target="_blank" rel="noopener noreferrer">' + esc(item.linkLabel) + ' ↗</a>' : '') +
+    '</div>';
+}
+function renderUpdateTab(data) {
+  data = data || {};
+  const a = data.argus_update || {};
+  const sk = data.skynet_update || {};
+  const tm = data.tailmon_update || {};
+  const router = data.router || {};
+  const items = [
+    {name: "ARGUS", kind: "Dashboard", current: data.argus_version || a.current || "", latest: a.latest || "",
+     info: a, url: a.url || "https://github.com/theorangedynamo/argus/releases", linkLabel: "Release page"},
+    {name: "Skynet", kind: "Router firewall", current: sk.installed || router.skynet_version || "", latest: sk.latest || "",
+     info: sk, url: sk.url || "https://github.com/Adamm00/IPSet_ASUS", linkLabel: "Project page"},
+    {name: "TAILMON", kind: "Router Tailscale tool", current: tm.installed || router.tailmon_version || "", latest: tm.latest || "",
+     info: tm, url: tm.url || "https://github.com/ViktorJp/TAILMON/releases", linkLabel: "Release page"},
+  ];
+  const upCount = items.filter(it => it.info && it.info.enabled !== false && it.info.update_available).length;
+  setUpdateTabDot(upCount > 0);
+  const grid = $("upd-grid");
+  if (!grid) return;
+  grid.innerHTML = items.map(updateCard).join("");
+  const meta = $("upd-meta");
+  if (meta) meta.textContent = upCount > 0 ? upCount + " update" + (upCount === 1 ? "" : "s") + " available" : "Everything is up to date";
+  const foot = $("upd-foot");
+  if (foot) foot.textContent = (data.config && data.config.update_check === false) ? "Router add-on update checks are turned off in Setup." : "ARGUS checks GitHub and the router's installed versions over SSH; updates are installed from each project or AMTM.";
 }
 function renderArgusUpdate(u) {
   const cur = (u && u.current) || "unknown";
   const latest = (u && u.latest) || "";
   const up = !!(u && u.update_available);
-  const ver = $("pill-version"), btn = $("pill-argus-update");
+  const ver = $("pill-version");
   if (ver) {
     ver.textContent = cur === "dev" ? "ARGUS dev" : "ARGUS v" + cur;
     ver.title = "Current ARGUS version: " + (cur === "dev" ? cur : "v" + cur) + (up && latest ? " — latest v" + latest : "");
-  }
-  if (btn) {
-    btn.hidden = !up;
-    btn.title = up && latest ? "ARGUS v" + latest + " is available — click for update steps" : "";
   }
   const meta = $("setup-update-meta"), note = $("setup-update-note");
   if (meta) {
@@ -1978,16 +2050,6 @@ function renderArgusUpdate(u) {
     if (up && latest) note.innerHTML = "<b>ARGUS v" + esc(latest) + " is available.</b> Update with one of the methods below.";
     else note.textContent = "ARGUS checks GitHub for a newer release every 6 hours. Your data, config and SSH key are kept when you update.";
   }
-}
-function openSetupUpdate() {
-  const b = document.querySelector('#tabs button[data-tab="setup"]');
-  if (b) b.click();
-  setTimeout(() => {
-    const el = $("setup-update");
-    if (!el) return;
-    const y = el.getBoundingClientRect().top + window.scrollY - 20;
-    window.scrollTo(0, y);
-  }, 120);
 }
 /* ---------- new feature tabs (Protection, Apps, Clients, Events, Investigate) ---------- */
 function exportLinks(dataset, from, to) {
@@ -2359,7 +2421,7 @@ function renderOverview(ov) {
   setOnline(ov.status || {});
   renderRouter(ov.router);
   renderShodan(ov.shodan);
-  renderSkynetUpdate(ov.skynet_update);
+  renderAddonVersions(ov.skynet_update, ov.tailmon_update);
   const wt = windowText(ov);
   const total = Math.max(1, ov.events_count || 0);
   const share = v => ov.events_count ? ((v / total) * 100).toFixed(v / total < 0.001 ? 2 : 1) + "% of window" : "–";
@@ -3053,6 +3115,19 @@ function logoutAuth() {
   fetch("/api/logout", {method: "POST", headers: {"Content-Type": "application/json"}, body: "{}"})
     .catch(() => {}).finally(() => { location.href = "/login"; });
 }
+async function loadUpdate() {
+  try {
+    const r = await fetch("/api/config", {cache: "no-store"});
+    if (r.status === 401) { location.href = "/login"; return; }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    setupData = d;
+    renderUpdateTab(d);
+  } catch (e) {
+    const grid = $("upd-grid");
+    if (grid) grid.innerHTML = '<div class="empty">Could not load update status: ' + esc(e.message || e) + '</div>';
+  }
+}
 async function loadSetup(force) {
   try {
     const r = await fetch("/api/config", {cache: "no-store"});
@@ -3082,7 +3157,8 @@ async function loadSetup(force) {
     renderStorage();
     renderSetupTailnet();
     if (setupData.viewer) renderViewer(setupData.viewer);
-    if (setupData.skynet_update) renderSkynetUpdate(setupData.skynet_update);
+    renderAddonVersions(setupData.skynet_update, setupData.tailmon_update);
+    renderUpdateTab(setupData);
     renderArgusUpdate(setupData.argus_update || {current: setupData.argus_version});
     if (setupData.status && typeof setOnline === "function") setOnline(setupData.status);
     applyDemoMode();
@@ -3173,6 +3249,7 @@ async function loadActive() {
   if (tab === "about") return;  // static tab, no API call
   if (tab === "investigate") { exportToolbar(); return; }
   if (tab === "setup") { loadSetup(); return; }
+  if (tab === "update") { loadUpdate(); return; }
   if (tab === "notify") { if (!NOTIFY_DIRTY || !NOTIFY_DATA) loadAlerts(); return; }
   try {
     const url = tab === "overview" ? "/api/overview" + overviewQuery() : "/api/insights" + insightsQuery(tab);
@@ -3265,7 +3342,6 @@ $("drawer-close").addEventListener("click", closeDrawer);
 $("drawer-bg").addEventListener("click", closeDrawer);
 document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
 document.querySelectorAll("[data-theme-set]").forEach(b => b.addEventListener("click", () => applyTheme(b.dataset.themeSet, true)));
-if ($("pill-argus-update")) $("pill-argus-update").addEventListener("click", openSetupUpdate);
 if ($("pill-logout")) $("pill-logout").addEventListener("click", logoutAuth);
 $("auth-pass").addEventListener("input", () => { updatePwStrength($("auth-pass"), $("auth-strength")); updateAuthMatch(); });
 $("auth-pass2").addEventListener("input", updateAuthMatch);
