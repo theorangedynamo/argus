@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.7 - 2026-12-18
+
+- Refresh the ARGUS release check immediately after upgrading so the Update tab never shows an older cached latest version.
+
 ## 1.0.6 - 2026-12-18
 
 - Added a dedicated **Update** tab showing current and latest versions for ARGUS, Skynet and TAILMON, with status badges, check times and links to release/project pages.

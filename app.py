@@ -979,7 +979,7 @@ def maybe_argus_update_check(force=False, now=None):
         return read_argus_update()
     now = int(now or time.time())
     prev = read_argus_update()
-    if not force and prev and prev.get("checked_at"):
+    if not force and prev and prev.get("checked_at") and prev.get("current") == APP_VERSION:
         retry = 900 if prev.get("ok") is False else ARGUS_UPDATE_INTERVAL
         if now - int(prev.get("checked_at") or 0) < retry:
             return prev
