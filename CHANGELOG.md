@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.12 - 2026-12-19
+
+- Setup → Storage & cleanup now has its own **Automatic cleanup** enable/disable box and **Delete records older than** dropdown with the same presets as Purge old data: 30, 90, 180, 365 (1 year), 730 (2 years), 1825 (5 years) or custom 1–3650 days.
+- Cleanup defaults to 1 year (365 days) unless changed; custom values persist across reloads.
+- Added **Save cleanup settings** in Storage & cleanup and removed the duplicate cleanup controls from the router connection panel.
+- Auto cleanup runs once a day and keeps current-state tables; docs updated.
+
 ## 1.0.11 - 2026-12-19
 
 - About → What ARGUS builds on now includes AdGuard Home DNS filtering and software release feeds/Update tab rows.

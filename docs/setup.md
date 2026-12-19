@@ -249,7 +249,7 @@ Open **Setup** in the dashboard. Status cards at the top show the active connect
 
 - **History retention (days)**: 1 to 3650, default 365. Applies to detailed events and hourly/daily rollups.
 - **Automatic cleanup**: when checked, the collector prunes data older than retention each day. Unchecked keeps everything until you purge.
-- **Storage & cleanup**: shows database size and WAL, stored events, oldest/newest data and auto-cleanup state. **Purge old data** deletes rows older than 30, 90, 180, 365, 730, 1825 or a custom number of days, compacts the database and reports freed space.
+- **Storage & cleanup**: shows database size and WAL, stored events, oldest/newest data and auto-cleanup state. **Automatic cleanup** can be enabled/disabled and set to delete records older than 30, 90, 180, 365, 730, 1825 or a custom number of days (default 365 = 1 year; runs once a day). **Purge old data** deletes rows older than the same options immediately, compacts the database and reports freed space.
 - **WAN exposure (Shodan)**: optional. When on, ARGUS asks Shodan's free InternetDB about the router's public WAN IP about once an hour (or when it changes) and shows open ports, hostnames and CVEs on Overview. Off by default.
 - **Skynet, TAILMON & Merlin updates**: when on, ARGUS reads Skynet's `firewall.sh` version header and TAILMON's `version.txt` on GitHub, plus Asuswrt-Merlin's **Latest release** stable list for the router model, every 6 hours. The **Update** tab shows current and latest versions for ARGUS, Skynet, TAILMON and Asuswrt-Merlin stable firmware, an amber dot when any is behind, and links to each project's release, project or changelog page. ARGUS does not install updates.
 

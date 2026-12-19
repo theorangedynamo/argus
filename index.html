@@ -1116,12 +1116,6 @@
           <div class="fld pull-only"><label for="cf-skdir">Skynet folder (optional)</label>
             <input id="cf-skdir" type="text" placeholder="leave blank to auto-detect" autocomplete="off">
             <div class="hint">Where Skynet keeps history.db on the router. Blank = read skynetloc= from the router's firewall-start hook.</div></div>
-          <div class="fld"><label for="cf-ret">History retention (days)</label>
-            <input id="cf-ret" type="number" min="1" max="3650" placeholder="365">
-            <div class="hint">How long ARGUS keeps its local copy — 1–3650 days (default 365 = 1 year; 3650 = 10 years).</div></div>
-          <div class="fld"><label for="cf-autoclean">Automatic cleanup</label>
-            <label class="chkline"><input id="cf-autoclean" type="checkbox"> Delete data older than the retention period automatically</label>
-            <div class="hint">Unchecked = keep everything until you purge it manually (up to the 10-year maximum above).</div></div>
           <div class="fld"><label for="cf-shodan">WAN exposure (Shodan)</label>
             <label class="chkline"><input id="cf-shodan" type="checkbox"> Check WAN IP against Shodan's free InternetDB</label>
             <div class="hint">When on, ARGUS sends this router's WAN IP to shodan.io about once an hour (or when it changes) and shows the open ports, hostnames and CVEs Shodan saw on the Overview tab.</div></div>
@@ -1368,6 +1362,28 @@ ARGUS_TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12</pre></div>
           <div class="sstat"><div class="sk">Data span</div><div class="sv" id="st-span" style="font-size:12.5px">–</div><div class="ss" id="st-span-sub">oldest → newest</div></div>
           <div class="sstat"><div class="sk">Auto cleanup</div><div class="sv" id="st-autoclean">–</div><div class="ss" id="st-autoclean-sub"></div></div>
         </div>
+        <div class="setup-grid" style="margin-top:14px">
+          <div class="fld"><label for="cf-autoclean">Automatic cleanup</label>
+            <label class="chkline"><input id="cf-autoclean" type="checkbox"> Enable automatic cleanup</label>
+            <div class="hint">Off keeps everything until you purge it manually (up to the 10-year maximum).</div></div>
+          <div class="fld"><label for="cf-ret">Delete records older than</label>
+            <select id="cf-ret" style="background:var(--inputBg);color:var(--text);border:1px solid var(--line2);border-radius:4px;padding:7px 8px;font:inherit;font-size:13px">
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+              <option value="180">180 days</option>
+              <option value="365" selected>1 year (365 days)</option>
+              <option value="730">2 years (730 days)</option>
+              <option value="1825">5 years (1825 days)</option>
+              <option value="custom">custom…</option>
+            </select>
+            <input id="cf-ret-custom" type="number" min="1" max="3650" placeholder="days" hidden
+                   style="width:100px;background:var(--inputBg);color:var(--text);border:1px solid var(--line2);border-radius:4px;padding:6px 8px;font:inherit;font-size:13px">
+            <div class="hint">Auto cleanup runs once a day and removes data older than this cutoff. Default is 1 year (365 days); custom accepts 1–3650 days.</div></div>
+        </div>
+        <div class="setup-actions" style="margin-top:10px">
+          <button class="btn primary" id="cleanup-save-btn" type="button">Save cleanup settings</button>
+        </div>
+        <div class="setup-result" id="cleanup-result"></div>
         <div class="setup-actions" style="margin-top:14px">
           <span class="sk" style="color:var(--label);font-size:11px;text-transform:uppercase;letter-spacing:.6px">Purge old data</span>
           <select id="purge-days" style="background:var(--inputBg);color:var(--text);border:1px solid var(--line2);border-radius:4px;padding:6px 8px;font:inherit;font-size:12.5px">
@@ -2832,13 +2848,31 @@ function applyDemoMode() {
   document.title = "ARGUS demo — synthetic data";
   document.querySelectorAll("#pane-setup input, #pane-setup select, #pane-setup button, #pane-setup textarea, #pane-notify input, #pane-notify select, #pane-notify button, #pane-notify textarea").forEach(el => { el.disabled = true; });
 }
+function cleanupDays() {
+  const sel = $("cf-ret").value;
+  const days = sel === "custom" ? parseInt($("cf-ret-custom").value, 10) : parseInt(sel, 10);
+  return days;
+}
+function setCleanupDays(v) {
+  const n = parseInt(v, 10) || 365;
+  const preset = ["30", "90", "180", "365", "730", "1825"];
+  if (preset.includes(String(n))) {
+    $("cf-ret").value = String(n);
+    $("cf-ret-custom").hidden = true;
+    $("cf-ret-custom").value = "";
+  } else {
+    $("cf-ret").value = "custom";
+    $("cf-ret-custom").value = String(n);
+    $("cf-ret-custom").hidden = false;
+  }
+}
 function setupForm() {
   const cfg = {
     router_host: $("cf-router").value.trim(),
     ssh_port: parseInt($("cf-port").value, 10),
     ssh_user: $("cf-user").value.trim(),
     skynet_dir: $("cf-skdir").value.trim(),
-    retention_days: parseInt($("cf-ret").value, 10),
+    retention_days: cleanupDays(),
     auto_cleanup: $("cf-autoclean").checked,
     shodan_enabled: $("cf-shodan").checked,
     update_check: $("cf-updatecheck").checked,
@@ -3074,6 +3108,26 @@ async function loadAlerts() {
   } catch (e) {
     $("notify-channels").innerHTML = '<div class="ticker">Could not load notification settings: ' + esc(String(e)) + '</div>';
   }
+}
+async function saveCleanup() {
+  const days = cleanupDays();
+  if (!days || days < 1 || days > 3650) { showCleanupMsg("err", "Pick 1–3650 days first."); return; }
+  showCleanupMsg("", "Saving cleanup settings…");
+  try {
+    const r = await fetch("/api/config", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({config: {retention_days: days, auto_cleanup: $("cf-autoclean").checked}})});
+    const d = await r.json();
+    if (!d.ok) { showCleanupMsg("err", "✗ " + esc(d.error || "save failed")); return; }
+    setupData = d;
+    renderStorage();
+    showCleanupMsg("ok", "✓ Cleanup settings saved. " + ($("cf-autoclean").checked ? ("Auto cleanup deletes records older than " + days + " days once a day.") : "Automatic cleanup is off; records are kept until purged manually."));
+  } catch (e) { showCleanupMsg("err", "✗ " + esc(String(e))); }
+}
+function showCleanupMsg(kind, html) {
+  const el = $("cleanup-result");
+  if (!el) return;
+  el.className = "setup-result " + kind;
+  el.style.display = "block";
+  el.innerHTML = html;
 }
 async function purgeOldData() {
   const sel = $("purge-days").value;
@@ -3401,7 +3455,7 @@ async function loadSetup(force) {
       $("cf-user").value = c.ssh_user || "";
       $("cf-key").value = "";   // never display the key path
       $("cf-skdir").value = c.skynet_dir || "";
-      $("cf-ret").value = c.retention_days ?? "";
+      setCleanupDays(c.retention_days ?? 365);
       $("cf-autoclean").checked = c.auto_cleanup !== false;
       $("cf-shodan").checked = c.shodan_enabled === true;
       $("cf-updatecheck").checked = c.update_check !== false;
@@ -3702,6 +3756,8 @@ if ($("mcp-save-btn")) {
 $("setup-key-btn").addEventListener("click", setupInstallKey);
 $("purge-btn").addEventListener("click", purgeOldData);
 $("purge-days").addEventListener("change", () => { $("purge-custom").hidden = $("purge-days").value !== "custom"; });
+$("cf-ret").addEventListener("change", () => { $("cf-ret-custom").hidden = $("cf-ret").value !== "custom"; });
+$("cleanup-save-btn").addEventListener("click", saveCleanup);
 $("notify-save").addEventListener("click", saveNotify);
 document.addEventListener("click", ev => { const b = ev.target.closest("[data-test-chan]"); if (b) testNotifyChannel(b.dataset.testChan); });
 document.addEventListener("input", ev => { if (ev.target.closest("#pane-notify")) NOTIFY_DIRTY = true; });
