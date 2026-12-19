@@ -38,7 +38,7 @@ ARGUS keeps code human-readable and annotated:
 1. Fork the repository and branch from `main`.
 2. Keep the change focused on one bug or feature.
 3. Run the local checks:
-   - `python3 -m py_compile app.py auth.py store.py tools/*.py`
+   - `python3 -m py_compile app.py auth.py store.py dns_service.py mcp_service.py tools/*.py`
    - extract the inline scripts from `index.html` and run `node --check` on each
 4. Open a pull request describing what changed and why, and link the issue it
    addresses.

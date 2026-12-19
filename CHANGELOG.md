@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.11 - 2026-12-19
+
+- About → What ARGUS builds on now includes AdGuard Home DNS filtering and software release feeds/Update tab rows.
+- Notify adds a **Software updates available** alert rule covering ARGUS, Skynet, TAILMON, Asuswrt-Merlin stable and the enabled DNS source.
+- Setup adds **MCP server — AI access**: bearer tokens (shown once, hashed, labelled, revocable), read-only or read+write scopes, enable/disable, endpoint copy, tool list and recent-call audit.
+- New MCP endpoint `/mcp` (Streamable HTTP JSON-RPC) with 8 read tools: status, overview, investigate, events, DNS summary, clients, alerts, update status.
+- MCP action tools: ack/tag alert, save/list/delete investigation notes (require read+write token; ARGUS-local only).
+- New Notify channel **AI agent webhook**: HMAC-SHA256 signed JSON alert payload with alert_id, rule_id, severity, data, dashboard_url and mcp_endpoint.
+- Bug-check fixes: SQLite thread-safe MCP action writes, token reveal cleared on revoke/disable, DNS verdict validation, string ack handling.
+
 ## 1.0.10 - 2026-12-19
 
 - DNS tab top clients now show the hostname next to each IP, using ARGUS router client/device names and stored AdGuard names as fallback.

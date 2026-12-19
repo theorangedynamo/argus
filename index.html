@@ -1189,6 +1189,41 @@
       </div>
     </div>
 
+    <div class="panel" id="panel-mcp">
+      <div class="head"><h2>MCP server — AI access</h2><span class="meta" id="mcp-state">disabled</span></div>
+      <div class="inner">
+        <div class="ticker">Expose ARGUS data to an AI agent over MCP. Every request needs a bearer token; tokens are hashed, shown once and can be revoked. Keep ARGUS on your LAN or private tailnet. Use a <b>Read + act</b> token only when the agent should acknowledge/tag alerts or save investigation notes.</div>
+        <div class="setup-grid">
+          <div class="fld"><label>Endpoint</label>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="mcp-endpoint">Copy</button><pre class="snip" id="mcp-endpoint">—</pre></div>
+            <div class="hint">MCP Streamable HTTP (JSON-RPC). Send <span class="mono">Authorization: Bearer &lt;token&gt;</span>.</div></div>
+          <div class="fld"><label for="mcp-enabled">State</label>
+            <label class="chkline"><input id="mcp-enabled" type="checkbox"> Enable MCP server</label>
+            <div class="hint">Off by default. Clients receive 404 while disabled and 401 without a valid token.</div></div>
+          <div class="fld"><label for="mcp-token-label">New token label</label>
+            <input id="mcp-token-label" type="text" maxlength="80" placeholder="Hermes" autocomplete="off"></div>
+          <div class="fld"><label for="mcp-token-scope">New token scope</label>
+            <select id="mcp-token-scope">
+              <option value="read">Read-only</option>
+              <option value="read,write">Read + act (ack, tag, notes)</option>
+            </select>
+            <div class="hint">Create a separate token per agent; revoke it here if it leaks.</div></div>
+        </div>
+        <div class="setup-actions">
+          <button class="btn primary" id="mcp-save-btn" type="button">Save MCP setting</button>
+          <button class="btn" id="mcp-create-btn" type="button">Create token</button>
+        </div>
+        <div class="setup-result" id="mcp-result"></div>
+        <div id="mcp-token-reveal" class="setup-warn" hidden style="margin-top:10px">
+          <b>Copy this token now — it will not be shown again:</b>
+          <div class="snipwrap" style="margin-top:6px"><button class="copybtn" type="button" data-copy="mcp-token-value">Copy</button><pre class="snip" id="mcp-token-value"></pre></div>
+        </div>
+        <div id="mcp-tokens" style="margin-top:12px"></div>
+        <div id="mcp-tools" style="margin-top:12px"></div>
+        <div id="mcp-audit" style="margin-top:12px"></div>
+      </div>
+    </div>
+
     <div class="panel" id="panel-auth">
       <div class="head"><h2>Access control</h2><span class="meta" id="auth-state">login off</span></div>
       <div class="inner">
@@ -1554,8 +1589,16 @@ instead of days and shown from any device on your LAN or tailnet.</p>
               <td>Optional <b>WAN exposure</b> panel on Overview: hourly or on-change checks, cached result and status; off by default, only the router's WAN IP is sent.</td>
             </tr>
             <tr>
+              <td><b><a href="https://adguard.com/adguard-home/overview.html" target="_blank" rel="noopener noreferrer">AdGuard Home</a></b> — DNS filtering resolver. ARGUS polls its query log and statistics read-only; Pi-hole and Diversion are planned provider choices (shown as Coming soon).</td>
+              <td><b>DNS tab:</b> summary of queries, blocks and block rate; top blocked domains; top clients with IP and hostname; blocked-by filter/reason breakdown; recent query log with search and verdict filters; optional polling and retention; version and update status on the Update tab. ARGUS never changes filters or block rules.</td>
+            </tr>
+            <tr>
+              <td><b>Software release feeds</b> — GitHub Releases (ARGUS, AdGuard Home), the <a href="https://www.asuswrt-merlin.net/download" target="_blank" rel="noopener noreferrer">Asuswrt-Merlin stable download list</a>, and the Skynet and TAILMON upstream version files.</td>
+              <td><b>Update tab and Notify:</b> tracks current and latest versions for ARGUS, Skynet, TAILMON, Asuswrt-Merlin stable firmware and the enabled DNS source; amber badge on the Update tab when something is out of date; links to each project's release notes or changelog. Includes a <b>Software updates available</b> alert rule that notifies once when any configured product has an update.</td>
+            </tr>
+            <tr>
               <td><b><a href="https://pushover.net/" target="_blank" rel="noopener noreferrer">Pushover</a>, <a href="https://ntfy.sh/" target="_blank" rel="noopener noreferrer">ntfy</a>, <a href="https://core.telegram.org/bots" target="_blank" rel="noopener noreferrer">Telegram</a>, SMTP email and webhooks</b> — the outbound notification services ARGUS can send through.</td>
-              <td><b>Notify tab:</b> 13 optional alert rules (off by default), per-rule thresholds, severity, cooldowns and channel choices; quiet hours; daily or weekly digests; write-only credentials, test buttons and a recent-delivery log. ARGUS evaluates events locally and only sends outbound messages when you enable a channel and a rule.</td>
+              <td><b>Notify tab:</b> 14 optional alert rules (off by default), per-rule thresholds, severity, cooldowns and channel choices; quiet hours; daily or weekly digests; write-only credentials, test buttons and a recent-delivery log. ARGUS evaluates events locally and only sends outbound messages when you enable a channel and a rule.</td>
             </tr>
           </tbody>
         </table>
@@ -3390,7 +3433,7 @@ async function loadSetup(force) {
     renderArgusUpdate(setupData.argus_update || {current: setupData.argus_version});
     if (setupData.status && typeof setOnline === "function") setOnline(setupData.status);
     applyDemoMode();
-    if (force) loadAuth();
+    if (force) { loadAuth(); loadMcp(); }
   } catch (e) {
     $("st-conn").textContent = "cannot load configuration";
     $("st-conn-sub").textContent = String(e);
@@ -3471,6 +3514,81 @@ async function dnsTestSettings() {
     dnsSetupMsg("ok", "✓ " + esc(d.message || "Connected") + (d.version ? " · AdGuard " + esc(d.version) : "") + (d.queries != null ? " · " + fmt(d.queries) + " queries, " + fmt(d.blocked || 0) + " blocked" : ""));
   } catch (e) { dnsSetupMsg("err", "✗ " + esc(String(e))); }
 }
+let MCP_STATE = null;
+function mcpMsg(kind, html) {
+  const el = $("mcp-result");
+  if (!el) return;
+  el.className = "setup-result " + kind;
+  el.style.display = "block";
+  el.innerHTML = html;
+}
+function renderMcp(d) {
+  MCP_STATE = d || {};
+  const m = d.mcp || {};
+  if ($("mcp-state")) $("mcp-state").textContent = m.enabled ? "enabled" : "disabled";
+  if ($("mcp-endpoint")) $("mcp-endpoint").textContent = location.origin + (m.endpoint || "/mcp");
+  if ($("mcp-enabled")) $("mcp-enabled").checked = !!m.enabled;
+  const toks = m.tokens || [];
+  $("mcp-tokens").innerHTML = `<h4 style="margin:0 0 6px;font-size:11px;color:var(--label);text-transform:uppercase;letter-spacing:.5px">Tokens</h4>` +
+    (toks.length ? `<div class="scroll"><table><thead><tr><th>label</th><th>prefix</th><th>scope</th><th>created</th><th>last used</th><th>status</th><th></th></tr></thead><tbody>` +
+      toks.map(t => `<tr><td>${esc(t.label)}</td><td class="mono">${esc(t.prefix)}…</td><td>${esc(t.scopes || "read")}</td><td class="muted">${esc(dateStr(t.created_at))}</td><td class="muted">${t.last_used_at ? esc(dateStr(t.last_used_at)) : "never"}</td><td>${t.revoked ? '<span class="badge dim">revoked</span>' : '<span class="badge ok">active</span>'}</td><td>${t.revoked ? "" : `<button class="btn danger mcp-revoke" type="button" data-id="${esc(t.id)}">Revoke</button>`}</td></tr>`).join("") +
+      `</tbody></table></div>` : '<div class="empty">No tokens yet. Create one for your AI agent.</div>');
+  $("mcp-tools").innerHTML = `<h4 style="margin:0 0 6px;font-size:11px;color:var(--label);text-transform:uppercase;letter-spacing:.5px">Available tools</h4><div class="zonelist">` +
+    (m.tools || []).map(t => `<span class="chip ${t.scope === "write" ? "rule" : ""}">${esc(t.name)}${t.scope === "write" ? " · read+write" : ""}</span>`).join("") + `</div>`;
+  const aud = m.audit || [];
+  $("mcp-audit").innerHTML = `<h4 style="margin:0 0 6px;font-size:11px;color:var(--label);text-transform:uppercase;letter-spacing:.5px">Recent MCP calls</h4>` +
+    (aud.length ? `<div class="scroll" style="max-height:220px"><table><thead><tr><th>time</th><th>token</th><th>method / tool</th><th>ok</th><th>ms</th><th>error</th></tr></thead><tbody>` +
+      aud.map(a => `<tr><td class="muted">${esc(dateStr(a.ts))}</td><td>${esc(a.token_label || "—")}</td><td>${esc(a.method || "")}${a.tool ? " · " + esc(a.tool) : ""}</td><td>${a.ok ? '<span class="badge ok">ok</span>' : '<span class="badge bad">error</span>'}</td><td class="num">${esc(String(a.duration_ms ?? ""))}</td><td class="muted">${esc(a.error || "")}</td></tr>`).join("") +
+      `</tbody></table></div>` : '<div class="empty">No MCP calls yet.</div>');
+  $("mcp-tokens").querySelectorAll(".mcp-revoke").forEach(btn => btn.addEventListener("click", () => mcpRevoke(btn.dataset.id)));
+}
+async function loadMcp() {
+  try {
+    if ($("mcp-token-reveal")) { $("mcp-token-reveal").hidden = true; $("mcp-token-value").textContent = ""; }
+    const r = await fetch("/api/mcp", {cache: "no-store"});
+    if (r.status === 401) { location.href = "/login"; return; }
+    const d = await r.json();
+    if (d.ok) renderMcp(d);
+  } catch (e) { if ($("mcp-state")) $("mcp-state").textContent = "unavailable"; }
+}
+async function mcpSave() {
+  mcpMsg("", "Saving…");
+  try {
+    const r = await fetch("/api/mcp/config", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({enabled: $("mcp-enabled").checked})});
+    const d = await r.json();
+    if (!d.ok) { mcpMsg("err", "✗ " + esc(d.error || "save failed")); return; }
+    renderMcp(d);
+    if (!d.mcp.enabled && $("mcp-token-reveal")) { $("mcp-token-reveal").hidden = true; $("mcp-token-value").textContent = ""; }
+    mcpMsg("ok", "✓ MCP server " + (d.mcp.enabled ? "enabled" : "disabled") + ".");
+  } catch (e) { mcpMsg("err", "✗ " + esc(String(e))); }
+}
+async function mcpCreate() {
+  const label = $("mcp-token-label").value.trim();
+  if (!label) { mcpMsg("err", "Enter a token label first."); return; }
+  mcpMsg("", "Creating token…");
+  try {
+    const r = await fetch("/api/mcp/tokens", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({label, scope: $("mcp-token-scope").value})});
+    const d = await r.json();
+    if (!d.ok) { mcpMsg("err", "✗ " + esc(d.error || "token creation failed")); return; }
+    $("mcp-token-value").textContent = d.token;
+    $("mcp-token-reveal").hidden = false;
+    $("mcp-token-label").value = "";
+    renderMcp(d);
+    mcpMsg("ok", "✓ Token created. Copy it now; it will not be shown again.");
+  } catch (e) { mcpMsg("err", "✗ " + esc(String(e))); }
+}
+async function mcpRevoke(id) {
+  mcpMsg("", "Revoking…");
+  try {
+    const r = await fetch("/api/mcp/tokens/revoke", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({id})});
+    const d = await r.json();
+    if (!d.ok) { mcpMsg("err", "✗ token not found or already revoked"); return; }
+    renderMcp(d);
+    if ($("mcp-token-reveal")) { $("mcp-token-reveal").hidden = true; $("mcp-token-value").textContent = ""; }
+    mcpMsg("ok", "✓ Token revoked.");
+  } catch (e) { mcpMsg("err", "✗ " + esc(String(e))); }
+}
+
 async function setupInstallKey() {
   const txt = $("setup-key-text").value.trim();
   if (!txt) { $("setup-key-msg").textContent = "paste a private key first"; return; }
@@ -3576,6 +3694,10 @@ if ($("dns-save-btn")) {
   $("dns-refresh").addEventListener("click", loadDns);
   $("dns-verdict").addEventListener("change", () => { if (curTab === "dns") loadDns(); });
   $("dns-search").addEventListener("input", () => { clearTimeout(dnsSearchTimer); dnsSearchTimer = setTimeout(() => { if (curTab === "dns") loadDns(); }, 250); });
+}
+if ($("mcp-save-btn")) {
+  $("mcp-save-btn").addEventListener("click", mcpSave);
+  $("mcp-create-btn").addEventListener("click", mcpCreate);
 }
 $("setup-key-btn").addEventListener("click", setupInstallKey);
 $("purge-btn").addEventListener("click", purgeOldData);

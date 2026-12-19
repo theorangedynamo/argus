@@ -44,6 +44,7 @@ import base64
 
 import auth as argus_auth
 import dns_service
+import mcp_service
 from store import Store, day_floor, DAY, purge_before
 
 DATA = os.environ.get("DATA", "/data")
@@ -99,6 +100,7 @@ ARGUS_UPDATE_JSON = os.path.join(DATA, "argus_update.json")
 ARGUS_UPDATE_INTERVAL = int(os.environ.get("ARGUS_UPDATE_INTERVAL", str(6 * 3600)))
 ARGUS_UPDATE_CHECK = os.environ.get("ARGUS_UPDATE_CHECK", "1").strip().lower() not in ("0", "false", "no", "off")
 ARGUS_UPDATE_URL = os.environ.get("ARGUS_UPDATE_URL", "https://api.github.com/repos/theorangedynamo/argus/releases/latest")
+PUBLIC_BASE_URL = os.environ.get("ARGUS_PUBLIC_URL", "").strip().rstrip("/")
 SKYNET_UPSTREAM_URL = "https://raw.githubusercontent.com/Adamm00/IPSet_ASUS/master/firewall.sh"
 SKYNET_UPDATE_INTERVAL = int(os.environ.get("SKYNET_UPDATE_INTERVAL", "21600"))
 TAILMON_UPDATE_JSON = os.path.join(DATA, "tailmon_update.json")
@@ -3050,6 +3052,16 @@ CHANNEL_DEFS = {
         ],
         "defaults": {"enabled": False, "min_severity": "warning", "url": "", "secret": ""},
     },
+    "ai_webhook": {
+        "label": "AI agent webhook",
+        "desc": "POST a signed JSON alert to an AI agent or automation receiver that can investigate through ARGUS MCP.",
+        "secrets": ["secret"],
+        "fields": [
+            {"key": "url", "label": "Receiver URL", "type": "text"},
+            {"key": "secret", "label": "HMAC signing secret (required)", "type": "password"},
+        ],
+        "defaults": {"enabled": False, "min_severity": "warning", "url": "", "secret": ""},
+    },
     "smtp": {
         "label": "Email (SMTP)", "desc": "Send plain-text alerts and digests through any SMTP server.",
         "secrets": ["password"],
@@ -3116,6 +3128,9 @@ RULE_DEFS = [
      "severity": "warning", "cooldown_min": 360, "enabled": False, "params": []},
     {"id": "skynet_update", "label": "Skynet update available",
      "desc": "The update check found a newer Skynet version than the router reports.",
+     "severity": "warning", "cooldown_min": 10080, "enabled": False, "params": []},
+    {"id": "software_updates", "label": "Software updates available",
+     "desc": "Any configured software product reports a newer version: ARGUS, Skynet, TAILMON, Asuswrt-Merlin or the enabled DNS source.",
      "severity": "warning", "cooldown_min": 10080, "enabled": False, "params": []},
     {"id": "feed_unhealthy", "label": "Skynet feed unhealthy",
      "desc": "A Skynet feed or country zone is failed or serving from a cached source.",
@@ -3223,7 +3238,7 @@ def _notify_merge(cur, patch):
                     return None, "%s: invalid %s" % (cid, f["label"])
             else:
                 dst[k] = str(v if v is not None else "").strip()[:600]
-        if cid in ("ntfy", "webhook") and dst.get("url") and not re.match(r"^https?://", str(dst["url"])):
+        if cid in ("ntfy", "webhook", "ai_webhook") and dst.get("url") and not re.match(r"^https?://", str(dst["url"])):
             return None, "%s: URL must start with http:// or https://" % cid
         if cid == "smtp":
             try:
@@ -3418,6 +3433,35 @@ def _send_channel(cid, ch, event):
                 return False, str(data.get("errors") or data.get("error") or "Pushover rejected message")[:200]
             except Exception:
                 return False, "Pushover returned an unexpected response"
+        if cid == "ai_webhook":
+            url = str(ch.get("url") or "").strip()
+            secret = str(ch.get("secret") or "").strip()
+            if not url:
+                return False, "AI agent webhook URL is required"
+            if not secret:
+                return False, "AI agent webhook signing secret is required"
+            now_ts = int(event.get("ts") or time.time())
+            payload = {
+                "source": "argus",
+                "alert_id": event.get("alert_id") or str(event.get("event") or "") + ":unknown",
+                "rule_id": event.get("event"),
+                "severity": sev,
+                "title": title,
+                "message": msg,
+                "data": event.get("data") or {},
+                "occurred_at": now_ts,
+                "dashboard_url": (PUBLIC_BASE_URL + "/") if PUBLIC_BASE_URL else "/",
+                "mcp_endpoint": (PUBLIC_BASE_URL + "/mcp") if PUBLIC_BASE_URL else "/mcp",
+            }
+            body_bytes = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            stamp = str(int(time.time()))
+            sig = hmac.new(secret.encode("utf-8"), (stamp + ".").encode("utf-8") + body_bytes, hashlib.sha256).hexdigest()
+            headers = {"Content-Type": "application/json", "User-Agent": "ARGUS/1.0",
+                       "X-Argus-Timestamp": stamp, "X-Argus-Signature": "sha256=" + sig}
+            code, body = _http_post(url, body_bytes, headers)
+            if 200 <= code < 300:
+                return True, None
+            return False, "AI webhook HTTP %d %s" % (code, body[:160].decode("utf-8", "replace"))
         if cid == "ntfy":
             base = str(ch.get("url") or "https://ntfy.sh").rstrip("/")
             topic = str(ch.get("topic") or "").strip().strip("/")
@@ -3587,8 +3631,8 @@ def emit_alert(rule_id, entity, title, message, data=None, now=None, cfgd=None):
     if not _alert_allowed(key, int(r.get("cooldown_min") or 60), now):
         return 0
     _notify_state_set(key, now, json.dumps(data or {}))
-    ev = {"event": rule_id, "severity": r.get("severity", "warning"), "title": title[:240], "message": message[:4000],
-          "data": data or {}, "ts": now}
+    ev = {"event": rule_id, "alert_id": key, "severity": r.get("severity", "warning"), "title": title[:240],
+          "message": message[:4000], "data": data or {}, "ts": now}
     return _deliver_event(cfgd, ev, selected_channels=r.get("channels") or [])
 
 
@@ -3810,6 +3854,38 @@ def evaluate_alerts(now=None):
                 emit_alert("skynet_update", str(upd.get("latest")), "Skynet update available",
                            "Skynet %s is installed; %s is available." % (upd.get("installed") or "?", upd.get("latest")),
                            {"installed": upd.get("installed"), "latest": upd.get("latest")}, now, cfgd)
+        except Exception:
+            pass
+        # Aggregate software updates across all configured products
+        try:
+            products = []
+            au = argus_update_info()
+            if au.get("enabled") and au.get("update_available") and au.get("latest"):
+                products.append({"id": "argus", "name": "ARGUS", "current": au.get("current") or APP_VERSION,
+                                 "latest": au.get("latest"), "url": au.get("url") or ""})
+            su = skynet_update_info()
+            if su.get("enabled") and su.get("update_available") and su.get("latest"):
+                products.append({"id": "skynet", "name": "Skynet", "current": su.get("installed") or "",
+                                 "latest": su.get("latest"), "url": su.get("url") or ""})
+            tu = tailmon_update_info()
+            if tu.get("enabled") and tu.get("update_available") and tu.get("latest"):
+                products.append({"id": "tailmon", "name": "TAILMON", "current": tu.get("installed") or "",
+                                 "latest": tu.get("latest"), "url": tu.get("url") or ""})
+            mu = merlin_update_info()
+            if mu.get("enabled") and mu.get("update_available") and mu.get("latest"):
+                products.append({"id": "merlin", "name": "Asuswrt-Merlin", "current": mu.get("installed") or "",
+                                 "latest": mu.get("latest"), "url": mu.get("url") or ""})
+            du = dns_service.project_update_info(DATA)
+            if du.get("enabled") and du.get("update_available") and du.get("latest"):
+                products.append({"id": du.get("id") or "dns", "name": du.get("name") or "DNS filtering",
+                                 "current": du.get("current") or "", "latest": du.get("latest"), "url": du.get("url") or ""})
+            if products:
+                key = ",".join("%s:%s" % (p["id"], p["latest"]) for p in products)
+                bits = ["%s %s → %s" % (p["name"], p["current"] or "?", p["latest"]) for p in products]
+                title = "Software update available" if len(products) == 1 else "Software updates available (%d)" % len(products)
+                emit_alert("software_updates", key, title,
+                           "Updates are available for: " + "; ".join(bits) + ". Open the Update tab for release links.",
+                           {"products": products}, now, cfgd)
         except Exception:
             pass
         # unhealthy feeds / country zones
@@ -4863,6 +4939,476 @@ def investigate(q):
         con.close()
 
 
+# ---------------------------------------------------------------- MCP server (AI access)
+_MCP_RANGE_SPANS = {"24h": DAY, "7d": 7 * DAY, "30d": 30 * DAY, "90d": 90 * DAY}
+
+
+def _mcp_range(args):
+    """Resolve MCP range/from/to arguments to (from_ts, to_ts), bounded to a sane range."""
+    now = int(time.time())
+    frm, to = args.get("from"), args.get("to")
+    if frm is not None or to is not None:
+        try:
+            from_ts = int(frm) if frm is not None else now - DAY
+            to_ts = int(to) if to is not None else now
+        except Exception:
+            raise ValueError("from/to must be unix timestamps")
+        if _bad_range(from_ts, to_ts):
+            raise ValueError("bad from/to range")
+        return from_ts, to_ts
+    rng = str(args.get("range") or "24h").strip().lower()
+    span = _MCP_RANGE_SPANS.get(rng, DAY)
+    return now - span, now
+
+
+def _mcp_limit(args, default=50, maximum=200):
+    try:
+        n = int(args.get("limit", default))
+    except Exception:
+        raise ValueError("limit must be a number")
+    return max(1, min(maximum, n))
+
+
+def _mcp_str(args, key, required=False, maxlen=240):
+    v = args.get(key)
+    if v is None:
+        if required:
+            raise ValueError(key + " is required")
+        return ""
+    out = str(v).strip()
+    if not out and required:
+        raise ValueError(key + " is required")
+    if len(out) > maxlen:
+        raise ValueError(key + " is too long")
+    return out
+
+
+def _mcp_trim(obj, limit):
+    """Cap lists recursively so an MCP result never dumps an unbounded payload."""
+    if isinstance(obj, list):
+        return [_mcp_trim(x, limit) for x in obj[:limit]]
+    if isinstance(obj, dict):
+        return {k: _mcp_trim(v, limit) for k, v in obj.items()}
+    return obj
+
+
+def _mcp_read_status():
+    try:
+        st = json.load(open(STATUS)) if os.path.exists(STATUS) else {}
+    except Exception:
+        st = {}
+    router = {}
+    try:
+        router = json.load(open(ROUTER_JSON)) if os.path.exists(ROUTER_JSON) else {}
+    except Exception:
+        pass
+    return st, router
+
+
+def _mcp_alert_actions_table():
+    mcp_service.ensure_tables(STORE_PATH)
+
+
+def _mcp_tool_status(args, token):
+    st, router = _mcp_read_status()
+    dns = dns_service.public_state(DATA)
+    dcfg = dns.get("config") or {}
+    event_count = None
+    if _store:
+        try:
+            con = _store.reader()
+            try:
+                event_count = con.execute("SELECT count(*) FROM events").fetchone()[0]
+            finally:
+                con.close()
+        except Exception:
+            pass
+    return {
+        "version": APP_VERSION,
+        "generated_at": int(time.time()),
+        "router": {k: router.get(k) for k in ("model", "firmware", "uptime", "wan_ip", "lan_ip") if router.get(k) is not None},
+        "sync": {"ok": bool(st.get("ok")), "last_success": st.get("last_success"), "last_attempt": st.get("last_attempt"),
+                 "error": st.get("error"), "mode": cfg().get("connection_mode", "pull")},
+        "integrations": {
+            "dns": {"enabled": bool(dcfg.get("enabled")), "provider": dcfg.get("provider") or "adguard",
+                    "status": (dns.get("status") or {}).get("status") or ("disabled" if not dcfg.get("enabled") else "waiting")},
+            "update_check": bool(cfg().get("update_check")),
+            "auth_enabled": bool(_auth_on()),
+            "mcp_enabled": bool(mcp_service.load_config(DATA).get("enabled")),
+        },
+        "data": {"events": event_count},
+    }
+
+
+def _mcp_tool_overview(args, token):
+    from_ts, to_ts = _mcp_range(args)
+    limit = _mcp_limit(args, 20, 100)
+    ov = get_overview(from_ts, to_ts)
+    if isinstance(ov, dict):
+        ov = {k: v for k, v in ov.items() if k not in ("viewer", "status", "router")}
+    return {"generated_at": int(time.time()), "from": from_ts, "to": to_ts, "limit": limit,
+            "overview": _mcp_trim(ov, limit)}
+
+
+def _mcp_tool_investigate(args, token):
+    q = _mcp_str(args, "query", required=True, maxlen=200)
+    limit = _mcp_limit(args, 25, 100)
+    section = _mcp_str(args, "section", maxlen=40).lower()
+    d = investigate(q)
+    if d.get("error"):
+        raise ValueError(d["error"])
+    if section:
+        picks = {"skynet": ("totals", "ports", "recent", "rules", "filters", "events"),
+                 "dns": ("dns",), "aiprotection": ("aiprotection", "ai_domains"),
+                 "clients": ("clients", "iot"), "apps": ("apps",), "router": ("router_events",),
+                 "tailnet": ("tailnet", "tailnet_devices")}.get(section)
+        if picks is None:
+            raise ValueError("section must be skynet, dns, aiprotection, clients, apps, router or tailnet")
+        d = {k: v for k, v in d.items() if k in ("q", "kind", "ip", "mac", "name", "country", "first", "last") or k in picks}
+    return {"generated_at": int(time.time()), "limit": limit, "result": _mcp_trim(d, limit)}
+
+
+def _mcp_tool_events(args, token):
+    from_ts, to_ts = _mcp_range(args)
+    limit = _mcp_limit(args, 50, 200)
+    where = ["ts >= ?", "ts <= ?"]
+    qargs = [from_ts, to_ts]
+    kind = args.get("kind")
+    if kind is not None and str(kind).strip() != "":
+        try:
+            k = int(kind)
+        except Exception:
+            raise ValueError("kind must be 1-5")
+        if k not in (1, 2, 3, 4, 5):
+            raise ValueError("kind must be 1-5")
+        where.append("kind = ?"); qargs.append(k)
+    ip = _mcp_str(args, "ip", maxlen=64)
+    if ip:
+        try:
+            val = struct.unpack("!I", ipaddress.IPv4Address(ip).packed)[0]
+        except Exception:
+            raise ValueError("ip must be an IPv4 address")
+        where.append("(src = ? OR dst = ?)"); qargs.extend([val, val])
+    port = args.get("port")
+    if port is not None and str(port).strip() != "":
+        try:
+            p = int(port)
+        except Exception:
+            raise ValueError("port must be a number")
+        if not 0 <= p <= 65535:
+            raise ValueError("port must be 0-65535")
+        where.append("(dport = ? OR sport = ?)"); qargs.extend([p, p])
+    sql = ("SELECT ts,kind,src,dst,proto,sport,dport,len,inif,outif FROM events WHERE " + " AND ".join(where) +
+           " ORDER BY ts DESC LIMIT ?")
+    qargs.append(limit)
+    con = _store.reader()
+    try:
+        rows = []
+        for r in con.execute(sql, qargs):
+            rows.append({"ts": r[0], "kind": r[1], "src": ip2str(r[2]), "dst": ip2str(r[3]),
+                         "proto": r[4], "proto_name": PROTO_NAMES.get(int(r[4] or 0), str(r[4])),
+                         "sport": r[5], "dport": r[6], "bytes": r[7], "inif": r[8], "outif": r[9]})
+    finally:
+        con.close()
+    return {"generated_at": int(time.time()), "from": from_ts, "to": to_ts, "count": len(rows), "events": rows}
+
+
+def _mcp_tool_dns(args, token):
+    from_ts, to_ts = _mcp_range(args)
+    limit = _mcp_limit(args, 50, 100)
+    verdict = _mcp_str(args, "verdict", maxlen=20).lower()
+    if verdict and verdict not in ("blocked", "allowed", "rewrite"):
+        raise ValueError("verdict must be blocked, allowed or rewrite")
+    d = dns_service.payload(DATA, search=_mcp_str(args, "search", maxlen=120),
+                            client=_mcp_str(args, "client", maxlen=80),
+                            verdict=verdict,
+                            limit=limit, from_ts=from_ts, to_ts=to_ts, client_names=dns_client_names())
+    keep = ("generated_at", "enabled", "providers", "status", "summary", "top_blocked", "top_queried",
+            "top_clients", "filters", "recent", "tracked_from", "search", "client", "verdict")
+    out = {k: d.get(k) for k in keep if k in d}
+    out["from"] = from_ts; out["to"] = to_ts; out["limit"] = limit
+    return _mcp_trim(out, limit)
+
+
+def _mcp_tool_clients(args, token):
+    limit = _mcp_limit(args, 50, 200)
+    search = _mcp_str(args, "search", maxlen=120)
+    con = _store.reader()
+    try:
+        if search:
+            like = "%" + search + "%"
+            rows = con.execute("SELECT mac,name,hostname,ip,conn,rssi,online,first_seen,last_seen,seed FROM router_clients "
+                               "WHERE name LIKE ? OR hostname LIKE ? OR ip LIKE ? OR mac LIKE ? ORDER BY online DESC, last_seen DESC LIMIT ?",
+                               (like, like, like, like, limit)).fetchall()
+        else:
+            rows = con.execute("SELECT mac,name,hostname,ip,conn,rssi,online,first_seen,last_seen,seed FROM router_clients "
+                               "ORDER BY online DESC, last_seen DESC LIMIT ?", (limit,)).fetchall()
+        out = [{"mac": r[0], "name": r[1], "hostname": r[2], "ip": r[3], "conn": r[4], "rssi": r[5],
+                "online": bool(r[6]), "first_seen": r[7], "last_seen": r[8], "seed": bool(r[9])} for r in rows]
+    finally:
+        con.close()
+    return {"generated_at": int(time.time()), "count": len(out), "clients": out}
+
+
+def _mcp_tool_alerts(args, token):
+    limit = _mcp_limit(args, 50, 200)
+    where, qargs = [], []
+    sev = _mcp_str(args, "severity", maxlen=20).lower()
+    if sev:
+        if sev not in SEV_RANK:
+            raise ValueError("severity must be info, warning or critical")
+        where.append("severity = ?"); qargs.append(sev)
+    rule = _mcp_str(args, "rule", maxlen=80)
+    if rule:
+        where.append("event = ?"); qargs.append(rule)
+    since = args.get("since")
+    if since is not None and str(since).strip() != "":
+        try:
+            where.append("ts >= ?"); qargs.append(int(since))
+        except Exception:
+            raise ValueError("since must be a unix timestamp")
+    sql = ("SELECT ts,event,severity,title,message,channel,status,error FROM alert_log" +
+           (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY id DESC LIMIT ?")
+    qargs.append(limit)
+    con = _store.reader()
+    try:
+        alerts = [dict(ts=r[0], event=r[1], severity=r[2], title=r[3], message=r[4], channel=r[5], status=r[6], error=r[7])
+                  for r in con.execute(sql, qargs).fetchall()]
+        _mcp_alert_actions_table()
+        acks = [dict(alert_id=r[0], acked=bool(r[1]), tags=json.loads(r[2] or "[]"), updated_at=r[3], updated_by=r[4])
+                for r in con.execute("SELECT alert_id,acked,tags,updated_at,updated_by FROM alert_acks ORDER BY updated_at DESC LIMIT ?", (limit,)).fetchall()]
+    finally:
+        con.close()
+    return {"generated_at": int(time.time()), "count": len(alerts), "alerts": alerts, "acks": acks}
+
+
+def _mcp_tool_updates(args, token):
+    def clean(x):
+        if not isinstance(x, dict):
+            return {}
+        keep = ("enabled", "id", "name", "model", "current", "installed", "latest", "filename", "update_available",
+                "checked_at", "ok", "error", "url", "source")
+        return {k: x.get(k) for k in keep if k in x}
+    return {"generated_at": int(time.time()),
+            "products": {"argus": clean(argus_update_info()), "skynet": clean(skynet_update_info()),
+                         "tailmon": clean(tailmon_update_info()), "merlin": clean(merlin_update_info()),
+                         "dns": clean(dns_service.project_update_info(DATA))}}
+
+
+def _mcp_alert_ack_row(con, alert_id, token_label):
+    row = con.execute("SELECT alert_id,acked,tags,updated_at,updated_by FROM alert_acks WHERE alert_id=?", (alert_id,)).fetchone()
+    if row:
+        return {"alert_id": row[0], "acked": bool(row[1]), "tags": json.loads(row[2] or "[]"),
+                "updated_at": row[3], "updated_by": row[4]}
+    return {"alert_id": alert_id, "acked": False, "tags": [], "updated_at": 0, "updated_by": token_label}
+
+
+def _mcp_tool_ack(args, token):
+    alert_id = _mcp_str(args, "alert_id", required=True, maxlen=240)
+    ack_raw = args.get("ack", True)
+    if isinstance(ack_raw, str):
+        ack = ack_raw.strip().lower() not in ("0", "false", "no", "off")
+    else:
+        ack = bool(ack_raw)
+    _mcp_alert_actions_table()
+    con = sqlite3.connect(STORE_PATH, timeout=30)
+    try:
+        row = _mcp_alert_ack_row(con, alert_id, token.get("label") or "")
+        tags = row["tags"]
+        now = int(time.time())
+        con.execute("INSERT INTO alert_acks(alert_id,acked,tags,updated_at,updated_by) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(alert_id) DO UPDATE SET acked=excluded.acked, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+                    (alert_id, 1 if ack else 0, json.dumps(tags), now, token.get("label") or ""))
+        con.commit()
+    finally:
+        con.close()
+    return {"alert_id": alert_id, "acked": ack, "tags": tags, "updated_at": now, "updated_by": token.get("label") or ""}
+
+
+def _mcp_str_list(args, key):
+    v = args.get(key)
+    if v is None:
+        return []
+    if isinstance(v, str):
+        vals = [v]
+    elif isinstance(v, list):
+        vals = v
+    else:
+        raise ValueError(key + " must be a string or list of strings")
+    out = []
+    for x in vals:
+        s = str(x).strip()[:60]
+        if s and s not in out:
+            out.append(s)
+        if len(out) >= 20:
+            break
+    return out
+
+
+def _mcp_tool_tag(args, token):
+    alert_id = _mcp_str(args, "alert_id", required=True, maxlen=240)
+    add = _mcp_str_list(args, "add")
+    remove = _mcp_str_list(args, "remove")
+    _mcp_alert_actions_table()
+    con = sqlite3.connect(STORE_PATH, timeout=30)
+    try:
+        row = _mcp_alert_ack_row(con, alert_id, token.get("label") or "")
+        tags = [t for t in row["tags"] if t not in remove]
+        for t in add:
+            if t not in tags:
+                tags.append(t)
+        tags = tags[:40]
+        now = int(time.time())
+        con.execute("INSERT INTO alert_acks(alert_id,acked,tags,updated_at,updated_by) VALUES(?,?,?,?,?) "
+                    "ON CONFLICT(alert_id) DO UPDATE SET tags=excluded.tags, updated_at=excluded.updated_at, updated_by=excluded.updated_by",
+                    (alert_id, 1 if row["acked"] else 0, json.dumps(tags), now, token.get("label") or ""))
+        con.commit()
+    finally:
+        con.close()
+    return {"alert_id": alert_id, "acked": row["acked"], "tags": tags, "updated_at": now, "updated_by": token.get("label") or ""}
+
+
+def _mcp_tool_save_note(args, token):
+    entity = _mcp_str(args, "entity", required=True, maxlen=240)
+    note = _mcp_str(args, "note", required=True, maxlen=4000)
+    alert_id = _mcp_str(args, "alert_id", maxlen=240)
+    _mcp_alert_actions_table()
+    con = sqlite3.connect(STORE_PATH, timeout=30)
+    try:
+        now = int(time.time())
+        cur = con.execute("INSERT INTO investigation_notes(ts,entity,alert_id,note,token_label) VALUES(?,?,?,?,?)",
+                          (now, entity, alert_id or None, note, token.get("label") or ""))
+        con.commit()
+        nid = int(cur.lastrowid)
+    finally:
+        con.close()
+    return {"id": nid, "ts": now, "entity": entity, "alert_id": alert_id or None,
+            "note": note, "token_label": token.get("label") or ""}
+
+
+def _mcp_tool_notes(args, token):
+    limit = _mcp_limit(args, 50, 200)
+    search = _mcp_str(args, "search", maxlen=200)
+    entity = _mcp_str(args, "entity", maxlen=240)
+    where, qargs = [], []
+    if entity:
+        where.append("entity = ?"); qargs.append(entity)
+    if search:
+        like = "%" + search + "%"
+        where.append("(entity LIKE ? OR note LIKE ? OR coalesce(alert_id,'') LIKE ?)")
+        qargs.extend([like, like, like])
+    _mcp_alert_actions_table()
+    con = sqlite3.connect(STORE_PATH, timeout=30)
+    try:
+        sql = ("SELECT id,ts,entity,alert_id,note,token_label FROM investigation_notes" +
+               (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY ts DESC LIMIT ?")
+        qargs.append(limit)
+        notes = [dict(id=r[0], ts=r[1], entity=r[2], alert_id=r[3], note=r[4], token_label=r[5]) for r in con.execute(sql, qargs).fetchall()]
+    finally:
+        con.close()
+    return {"generated_at": int(time.time()), "count": len(notes), "notes": notes}
+
+
+def _mcp_tool_delete_note(args, token):
+    try:
+        note_id = int(args.get("note_id"))
+    except Exception:
+        raise ValueError("note_id must be a number")
+    _mcp_alert_actions_table()
+    con = sqlite3.connect(STORE_PATH, timeout=30)
+    try:
+        cur = con.execute("DELETE FROM investigation_notes WHERE id=?", (note_id,))
+        con.commit()
+        deleted = bool(cur.rowcount)
+    finally:
+        con.close()
+    return {"note_id": note_id, "deleted": deleted}
+
+
+def _mcp_tools_defs():
+    rng = {"type": "string", "enum": ["24h", "7d", "30d", "90d"], "description": "Relative window; default 24h."}
+    frm = {"type": "integer", "description": "Unix start timestamp; overrides range with to."}
+    to = {"type": "integer", "description": "Unix end timestamp; overrides range with from."}
+    return [
+        {"name": "argus_status", "scope": "read", "description": "ARGUS version, router sync state, data freshness and enabled integrations.",
+         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"name": "argus_overview", "scope": "read", "description": "Overview totals and top attackers/countries/ports for a time range.",
+         "inputSchema": {"type": "object", "properties": {"range": rng, "from": frm, "to": to,
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 100}}, "additionalProperties": False}},
+        {"name": "argus_investigate", "scope": "read", "description": "Investigate an IP, MAC, domain, device or text across DNS, Skynet, AiProtection, clients, apps, router events and tailnet.",
+         "inputSchema": {"type": "object", "properties": {"query": {"type": "string", "description": "IP, MAC, domain, hostname or free text."},
+                          "section": {"type": "string", "enum": ["skynet", "dns", "aiprotection", "clients", "apps", "router", "tailnet"]},
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 100}}, "required": ["query"], "additionalProperties": False}},
+        {"name": "argus_list_events", "scope": "read", "description": "Recent Skynet events filtered by kind, IP address, port and time range.",
+         "inputSchema": {"type": "object", "properties": {"range": rng, "from": frm, "to": to,
+                          "kind": {"type": "integer", "minimum": 1, "maximum": 5}, "ip": {"type": "string"},
+                          "port": {"type": "integer", "minimum": 0, "maximum": 65535},
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "additionalProperties": False}},
+        {"name": "argus_dns_summary", "scope": "read", "description": "DNS filtering totals, top blocked domains, top clients with hostnames, filters and recent query rows.",
+         "inputSchema": {"type": "object", "properties": {"range": rng, "from": frm, "to": to,
+                          "search": {"type": "string"}, "client": {"type": "string"},
+                          "verdict": {"type": "string", "enum": ["blocked", "allowed", "rewrite"]},
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 100}}, "additionalProperties": False}},
+        {"name": "argus_list_clients", "scope": "read", "description": "Connected devices and DHCP clients with names, IPs, MACs and online status.",
+         "inputSchema": {"type": "object", "properties": {"search": {"type": "string"},
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "additionalProperties": False}},
+        {"name": "argus_list_alerts", "scope": "read", "description": "Recent notification/alert log entries, optionally filtered by severity, rule or time, plus alert acknowledgements and tags.",
+         "inputSchema": {"type": "object", "properties": {"severity": {"type": "string", "enum": ["info", "warning", "critical"]},
+                          "rule": {"type": "string"}, "since": {"type": "integer"},
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "additionalProperties": False}},
+        {"name": "argus_update_status", "scope": "read", "description": "Current and latest versions and update availability for ARGUS, Skynet, TAILMON, Asuswrt-Merlin and the enabled DNS source.",
+         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"name": "argus_ack_alert", "scope": "write", "description": "Acknowledge or un-acknowledge an alert (reversible). Requires a read+write token.",
+         "inputSchema": {"type": "object", "properties": {"alert_id": {"type": "string"}, "ack": {"type": "boolean", "default": True}},
+                          "required": ["alert_id"], "additionalProperties": False}},
+        {"name": "argus_tag_alert", "scope": "write", "description": "Add or remove tags on an alert (reversible). Requires a read+write token.",
+         "inputSchema": {"type": "object", "properties": {"alert_id": {"type": "string"},
+                          "add": {"type": "array", "items": {"type": "string"}}, "remove": {"type": "array", "items": {"type": "string"}}},
+                          "required": ["alert_id"], "additionalProperties": False}},
+        {"name": "argus_save_investigation_note", "scope": "write", "description": "Save an investigation note against an entity or alert. Requires a read+write token.",
+         "inputSchema": {"type": "object", "properties": {"entity": {"type": "string"}, "note": {"type": "string"},
+                          "alert_id": {"type": "string"}}, "required": ["entity", "note"], "additionalProperties": False}},
+        {"name": "argus_list_investigation_notes", "scope": "read", "description": "List saved investigation notes, optionally filtered by entity or text.",
+         "inputSchema": {"type": "object", "properties": {"entity": {"type": "string"}, "search": {"type": "string"},
+                          "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "additionalProperties": False}},
+        {"name": "argus_delete_investigation_note", "scope": "write", "description": "Delete a saved investigation note (reversible by re-saving). Requires a read+write token.",
+         "inputSchema": {"type": "object", "properties": {"note_id": {"type": "integer"}}, "required": ["note_id"], "additionalProperties": False}},
+    ]
+
+
+MCP_TOOLS = _mcp_tools_defs()
+_MCP_DISPATCH = {
+    "argus_status": _mcp_tool_status, "argus_overview": _mcp_tool_overview,
+    "argus_investigate": _mcp_tool_investigate, "argus_list_events": _mcp_tool_events,
+    "argus_dns_summary": _mcp_tool_dns, "argus_list_clients": _mcp_tool_clients,
+    "argus_list_alerts": _mcp_tool_alerts, "argus_update_status": _mcp_tool_updates,
+    "argus_ack_alert": _mcp_tool_ack, "argus_tag_alert": _mcp_tool_tag,
+    "argus_save_investigation_note": _mcp_tool_save_note,
+    "argus_list_investigation_notes": _mcp_tool_notes,
+    "argus_delete_investigation_note": _mcp_tool_delete_note,
+}
+
+
+def mcp_dispatch(name, args, token):
+    fn = _MCP_DISPATCH.get(name)
+    if fn is None:
+        raise ValueError("unknown tool")
+    if _store is None:
+        raise ValueError("store not ready")
+    return fn(args or {}, token or {})
+
+
+def mcp_public_state():
+    cfgm = mcp_service.load_config(DATA)
+    tokens = mcp_service.list_tokens(STORE_PATH)
+    active = [t for t in tokens if not t.get("revoked")]
+    return {"enabled": bool(cfgm.get("enabled")), "endpoint": "/mcp",
+            "tokens": tokens, "active_tokens": len(active),
+            "tools": [{"name": t["name"], "description": t["description"], "scope": t.get("scope", "read"),
+                       "readOnly": t.get("scope", "read") == "read"} for t in MCP_TOOLS],
+            "audit": mcp_service.recent_audit(STORE_PATH, 40)}
+
+
 def export_dataset(dataset, fmt, from_ts, to_ts):
     store = _store
     if store is None:
@@ -5366,6 +5912,60 @@ class Handler(BaseHTTPRequestHandler):
         self._send(403, body, "application/json")
         return False
 
+    def _handle_mcp(self):
+        """Bearer-authenticated MCP JSON-RPC endpoint (Streamable HTTP, JSON responses)."""
+        if DEMO:
+            self._send(403, b'{"error":"MCP is not available in demo mode"}', "application/json")
+            return
+        if not mcp_service.load_config(DATA).get("enabled"):
+            self._send(404, b'{"error":"MCP is not enabled"}', "application/json")
+            return
+        auth = (self.headers.get("Authorization") or "").strip()
+        raw = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        ip, _peer = self._client_ips()
+        tok = mcp_service.authenticate(STORE_PATH, raw, ip) if raw else None
+        if not tok:
+            self._send(401, b'{"error":"invalid or missing MCP bearer token"}', "application/json",
+                       extra_headers=[("WWW-Authenticate", 'Bearer realm="argus-mcp"')])
+            return
+        wait = mcp_service.rate_check(tok["id"])
+        if wait:
+            self._send(429, b'{"error":"rate limit exceeded"}', "application/json",
+                       extra_headers=[("Retry-After", str(wait))])
+            return
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            self._send(400, b'{"error":"bad Content-Length"}', "application/json")
+            return
+        if n < 0 or n > 1024 * 1024:
+            self._send(413, b'{"error":"MCP request body too large"}', "application/json")
+            return
+        try:
+            body = self.rfile.read(n).decode("utf-8") if n else ""
+            payload = json.loads(body)
+        except Exception:
+            self._send(400, json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}).encode(),
+                       "application/json")
+            return
+        t0 = time.time()
+        method = str((payload or {}).get("method") or "") if isinstance(payload, dict) else ""
+        params = (payload or {}).get("params") if isinstance(payload, dict) and isinstance((payload or {}).get("params"), dict) else {}
+        tool = str(params.get("name") or "") if method == "tools/call" else ""
+        tool_args = params.get("arguments") if method == "tools/call" and isinstance(params.get("arguments"), dict) else {}
+        resp = mcp_service.handle_rpc(payload, tok, MCP_TOOLS, mcp_dispatch, APP_VERSION)
+        dur = int((time.time() - t0) * 1000)
+        ok, err = True, ""
+        if isinstance(resp, dict) and resp.get("error"):
+            ok = False; err = str((resp.get("error") or {}).get("message") or "")
+        elif isinstance(resp, dict) and isinstance(resp.get("result"), dict) and resp["result"].get("isError"):
+            ok = False; err = "tool error"
+        mcp_service.audit(STORE_PATH, tok, method, tool, tool_args, ok, dur, err, ip)
+        if resp is None:
+            self._send(202, b"", "application/json")
+            return
+        self._send(200, json.dumps(resp).encode("utf-8"), "application/json")
+
     def _viewer(self):
         ip, peer = self._client_ips()
         out = {"ip": ip, "guard": TAILNET_ONLY}
@@ -5510,6 +6110,13 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 payload = {"ok": True, "config": _notify_public(), "channel_defs": CHANNEL_DEFS,
                            "rule_defs": RULE_DEFS, "log": _alert_recent_log(80)}
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": self._err(e)}).encode(), "application/json")
+                return
+            self._send(200, json.dumps(payload).encode(), "application/json")
+        elif path == "/api/mcp":
+            try:
+                payload = {"ok": True, "mcp": mcp_public_state()}
             except Exception as e:
                 self._send(500, json.dumps({"ok": False, "error": self._err(e)}).encode(), "application/json")
                 return
@@ -5660,6 +6267,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._guard_ok():
             return
+        if path == "/mcp":
+            self._handle_mcp()
+            return
         if TURNSTILE_ENABLED and path == "/gate":
             self._handle_turnstile_gate()
             return
@@ -5737,6 +6347,27 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/logout":
             self._send(200, b'{"ok":true}', "application/json",
                        extra_headers=[("Set-Cookie", self._clear_session_cookie_header())])
+            return
+        if path == "/api/mcp/config":
+            patchd = data.get("config") if isinstance(data.get("config"), dict) else data
+            try:
+                saved = mcp_service.save_config(DATA, {"enabled": bool(patchd.get("enabled"))})
+                self._send(200, json.dumps({"ok": True, "mcp": mcp_public_state()}).encode(), "application/json")
+            except Exception as e:
+                self._send(500, json.dumps({"ok": False, "error": self._err(e)}).encode(), "application/json")
+            return
+        if path == "/api/mcp/tokens":
+            try:
+                newtok = mcp_service.create_token(DATA, STORE_PATH, data.get("label"), data.get("scope", "read"))
+            except Exception as e:
+                self._send(400, json.dumps({"ok": False, "error": self._err(e)}).encode(), "application/json")
+                return
+            self._send(200, json.dumps({"ok": True, "token": newtok["token"], "token_info": {k: v for k, v in newtok.items() if k != "token"},
+                                        "mcp": mcp_public_state()}).encode(), "application/json")
+            return
+        if path == "/api/mcp/tokens/revoke":
+            ok = mcp_service.revoke_token(STORE_PATH, data.get("id"))
+            self._send(200, json.dumps({"ok": bool(ok), "mcp": mcp_public_state()}).encode(), "application/json")
             return
         if path == "/api/dns/config":
             patchd = data.get("config") if isinstance(data.get("config"), dict) else data

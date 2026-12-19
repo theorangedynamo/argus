@@ -231,6 +231,7 @@ Environment variables supply defaults. Values saved from the **Setup** tab live 
 | `ARGUS_TAILNET_ALLOW` | `100.64.0.0/10,127.0.0.0/8,::1/128` | Comma-separated CIDRs accepted by the tailnet guard. |
 | `ARGUS_TRUSTED_PROXIES` | `127.0.0.0/8,::1/128,172.16.0.0/12` | Proxies whose `X-Forwarded-For` header is trusted. |
 | `ARGUS_ALLOWED_HOSTS` | blank | Extra hostnames accepted in the `Host` header (comma separated). IP literals, `localhost`, dotless LAN names, `*.ts.net`, `*.local`, `*.lan` and `*.home.arpa` are allowed by default. |
+| `ARGUS_PUBLIC_URL` | blank | Absolute base URL used in AI agent webhook payloads (`dashboard_url`, `mcp_endpoint`), e.g. `https://argus.example.com`. Relative links are sent when blank. |
 | `ARGUS_DEMO` | off | `1` = public synthetic demo mode: regenerate demo data on start, reject all POSTs, show the DEMO banner and disable Setup/Notify controls. |
 | `ARGUS_DEBUG` | off | `1` = full tracebacks in logs and API error responses. Do not leave on in production. |
 | `COUNTRY_DB_INTERVAL` | `604800` (7 days) | ipdeny country-zone refresh interval. |
@@ -266,6 +267,19 @@ Open **Setup → DNS filtering** to connect a DNS filter read-only. The current 
 ARGUS connects to the primary AdGuard instance, not the synced replica, because the replica does not receive query logs or statistics. DNS query logs contain browsing history; keep the dashboard on a trusted LAN or private tailnet.
 
 Only one DNS source can be enabled at a time. When the source is enabled and configured, it also appears on the **Update** tab with its current and latest versions; DNS products that are not integrated or not enabled are not shown there.
+
+### MCP server (AI access)
+
+Open **Setup → MCP server — AI access** to let an AI agent query ARGUS over MCP (Streamable HTTP, JSON-RPC at `/mcp`). It is off by default and requires a bearer token on every request.
+
+- **Create token**: give it a label and scope. **Read-only** exposes status, overview, investigate, events, DNS, clients, alerts, update status and investigation notes. **Read + act** also allows acknowledging/tagging alerts, saving/deleting investigation notes and deleting notes.
+- Tokens are shown once, stored only as SHA-256 hashes, and can be revoked individually. The endpoint and recent MCP calls (token label, method/tool, duration, error) appear in the same panel.
+- Clients send `Authorization: Bearer <token>`. Missing or invalid tokens get `401`; disabled MCP gets `404`; calls are rate-limited.
+- Write tools only touch ARGUS-local alert acknowledgements/tags and investigation notes; ARGUS remains read-only on the router and never changes Skynet rules or firewall settings.
+- MCP configuration is stored in `data/mcp.json` (mode `600`); tokens, audit rows, alert acks/tags and notes live in `data/skynet.db`.
+- Keep ARGUS on a trusted LAN or private tailnet. Do not expose `/mcp` publicly.
+
+To trigger an AI investigation from an alert, enable the **AI agent webhook** channel in Notify and select it on the alert rule. ARGUS POSTs a signed JSON payload with `alert_id`, `rule_id`, severity, title, message, `data`, `dashboard_url` and `mcp_endpoint`; the receiver verifies `X-Argus-Signature` (`sha256=HMAC(secret, timestamp + "." + body)`) and `X-Argus-Timestamp` before calling MCP. Never put the MCP token in the webhook payload. Set `ARGUS_PUBLIC_URL` if the receiver needs absolute URLs.
 
 ### Access control (optional login)
 
@@ -424,6 +438,7 @@ When login is off, anyone who can open ARGUS can change notification settings. E
 | **Pushover** | API token and user key | Native mobile push. Critical alerts use high priority. |
 | **ntfy** | Server URL (default `https://ntfy.sh`) and topic; optional access token | Works with ntfy.sh or a self-hosted ntfy server. |
 | **Webhook** | URL; optional shared secret | POSTs JSON `{source, event, severity, title, message, data, timestamp}`. The secret is sent as `X-Argus-Secret`. Works with Home Assistant, n8n, Node-RED, Slack/Discord relays and custom scripts. |
+| **AI agent webhook** | Receiver URL and HMAC signing secret | POSTs signed JSON `{source, alert_id, rule_id, severity, title, message, data, occurred_at, dashboard_url, mcp_endpoint}` with `X-Argus-Signature` and `X-Argus-Timestamp`. Designed for an AI agent that investigates through ARGUS MCP. |
 | **Email (SMTP)** | Host, port, TLS mode (`starttls`, `ssl`, `none`), from and to addresses; optional username/password | Plain-text email. Default minimum severity is `info`, which makes it a good digest/fallback channel. |
 | **Telegram** | Bot token and chat ID | Sends through the Telegram Bot API. |
 
@@ -445,6 +460,7 @@ All rules are off by default. Enable a rule only after you have configured and t
 | Tailscale node went offline | none | A previously online tailnet device is now offline |
 | WAN exposure changed | none | New Shodan InternetDB ports or CVEs (requires WAN exposure enabled) |
 | Skynet update available | once per version | Existing six-hourly Skynet version check |
+| Software updates available | once per set of versions | Any configured product reports a newer version: ARGUS, Skynet, TAILMON, Asuswrt-Merlin stable or the enabled DNS source |
 | Skynet feed unhealthy | none | Feeds or country zones in `failed` or `cached` state |
 | Router login failures | 10 minutes, 5+ failures | Auth failures in router syslog |
 | Router configuration change | 5 minutes | System syslog entries for upgrade, reboot, `rc_service` or restart |
@@ -540,4 +556,4 @@ Debug mode logs full tracebacks and returns stack traces in API errors. Leave it
 - Use the tailnet-only guard when exposing ARGUS through Tailscale Serve.
 - ARGUS rejects foreign `Host` headers (DNS rebinding) and cross-site browser writes (all API POSTs require same-origin `application/json`); it also sends CSP, frame-denial and nosniff headers. If you reach it by a custom hostname, add it to `ARGUS_ALLOWED_HOSTS`.
 - Back up `data/` and keep the backup private; it contains local network and block history.
-- The only outbound requests are optional: ipdeny country zones, Skynet, TAILMON and Asuswrt-Merlin stable update checks, ARGUS release check, Shodan InternetDB when enabled, Tailscale status reads on the router, and notifications through channels you enable. Configure only notification destinations you trust; anyone who can change Notify settings can send alert content there.
+- The only outbound requests are optional: ipdeny country zones, Skynet, TAILMON, Asuswrt-Merlin stable and AdGuard Home update checks, ARGUS release check, Shodan InternetDB when enabled, Tailscale status reads on the router, and notifications through channels you enable. Configure only notification destinations you trust; anyone who can change Notify settings can send alert content there.

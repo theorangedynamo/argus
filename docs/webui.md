@@ -7,7 +7,7 @@ Screenshots below use synthetic demo data.
 ## Shared layout
 
 - **Header**: ARGUS wordmark and tagline, the active viewer (LAN or tailnet), the **Dark / Light** theme toggle and the status pill (**PROTECTED**, **LOADING**, **OFFLINE**).
-- **Tabs**: Overview, Traffic, Attackers, Lists & Rules, Activity, IoT, Protection, DNS, Apps, Clients, Events, Tailnet, Investigate, Update, Setup, Notify, About.
+- **Tabs**: Overview, Traffic, Attackers, Lists & Rules, Activity, IoT, Protection, DNS, Apps, Clients, Events, Tailnet, Investigate, Update, Setup, Notify, About. Setup includes router connection, DNS filtering, MCP server access, Access control and updates; Notify includes channels, alert rules, quiet hours, digests and delivery log.
 - **Time range bar**: shared by the data tabs — **24 h**, **7 d**, **30 d**, **90 d** and **From / To** custom dates. Clients, Investigate, Setup, Notify and About hide it; Tailnet uses it for its traffic chart.
 - **Export buttons**: where present, download the current dataset as CSV or JSON for the selected range.
 - **Footer**: tagline, credits for Asuswrt-Merlin and Skynet, and the author link.
@@ -224,7 +224,7 @@ The **Notify** tab holds everything related to alerts and notifications:
 The project background and credits:
 
 - **Hero**: ARGUS name, acronym and animated radar mark.
-- **What ARGUS builds on**: a two-column table with each original technology on the left (Asuswrt-Merlin, Skynet, Trend Micro AiProtection, ASUS Traffic Analyzer, Tailscale + TAILMON, ipdeny, Shodan InternetDB, notification services) and what ARGUS adds on the right, including how the Notify tab uses Pushover, ntfy, Telegram, SMTP email and webhooks.
+- **What ARGUS builds on**: a two-column table with each original technology on the left (Asuswrt-Merlin, Skynet, Trend Micro AiProtection, ASUS Traffic Analyzer, Tailscale + TAILMON, ipdeny, Shodan InternetDB, AdGuard Home DNS filtering, software release feeds, notification services) and what ARGUS adds on the right, including how the Notify tab uses Pushover, ntfy, Telegram, SMTP email, webhooks and the signed AI agent webhook.
 - **Supported routers**: series table split between main Asuswrt-Merlin firmware and Gnuton's fork, with a link to the Asuswrt-Merlin Supported Devices wiki and the TAILMON note.
 - **How it works**: a node/arrow diagram of the PULL and PUSH paths from router to page.
 - **Limits & independence**: read-only behaviour, blocked-traffic-only scope, Skynet/Asuswrt-Merlin requirement, data caveats and privacy notes.

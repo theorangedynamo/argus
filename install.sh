@@ -140,7 +140,7 @@ prepare_source() {
     src="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
     [[ -n "$src" ]] || die "downloaded archive did not contain a source directory"
   fi
-  for f in app.py auth.py store.py dns_service.py index.html login.html world.js VERSION tools; do
+  for f in app.py auth.py store.py dns_service.py mcp_service.py index.html login.html world.js VERSION tools; do
     [[ -e "$src/$f" ]] || die "source is missing $f"
   done
   SRC="$src"
