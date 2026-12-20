@@ -1144,34 +1144,34 @@
     </div>
 
     <div class="panel" id="panel-dns">
-      <div class="head"><h2>DNS filtering</h2><span class="meta">AdGuard Home live · Pi-hole &amp; Diversion coming soon</span></div>
+      <div class="head"><h2>DNS filtering</h2><span class="meta">AdGuard Home &amp; Pi-hole live · Diversion coming soon</span></div>
       <div class="inner">
         <div class="ticker" style="margin:0 0 10px">ARGUS polls an existing DNS filter read-only. It never changes filters or block rules. The query log contains browsing history — keep ARGUS on your LAN or private tailnet.</div>
         <div class="setup-grid">
           <div class="fld"><label for="dns-provider">Provider</label>
             <select id="dns-provider">
               <option value="adguard">AdGuard Home</option>
-              <option value="pihole" disabled>Pi-hole — coming soon</option>
+              <option value="pihole">Pi-hole (v6)</option>
               <option value="diversion" disabled>Diversion — coming soon</option>
             </select>
-            <div class="hint">Only one DNS source can be enabled at a time. Pi-hole and Diversion adapters are planned.</div></div>
-          <div class="fld"><label for="dns-url">AdGuard Home URL</label>
+            <div class="hint">Only one DNS source can be enabled at a time. Diversion support is planned.</div></div>
+          <div class="fld"><label for="dns-url" id="dns-url-label">AdGuard Home URL</label>
             <input id="dns-url" type="text" placeholder="http://192.168.1.30:3001" autocomplete="off">
-            <div class="hint">Base URL of the primary AdGuard Home admin interface (usually port 3001).</div></div>
-          <div class="fld"><label for="dns-user">Username</label>
+            <div class="hint" id="dns-url-hint">Base URL of the primary AdGuard Home admin interface (usually port 3001).</div></div>
+          <div class="fld" id="dns-user-fld"><label for="dns-user">Username</label>
             <input id="dns-user" type="text" placeholder="admin" autocomplete="off"></div>
           <div class="fld"><label for="dns-pass">Password</label>
             <input id="dns-pass" type="password" placeholder="not set" autocomplete="new-password">
             <div class="hint">Write-only: leave blank to keep the saved password. It is never shown again.</div></div>
           <div class="fld"><label for="dns-poll">Poll interval (seconds)</label>
             <input id="dns-poll" type="number" min="15" max="3600" placeholder="60">
-            <div class="hint">How often ARGUS reads AdGuard's query log (15–3600 s).</div></div>
+            <div class="hint" id="dns-poll-hint">How often ARGUS reads AdGuard's query log (15–3600 s).</div></div>
           <div class="fld"><label for="dns-ret">Raw query retention (days)</label>
             <input id="dns-ret" type="number" min="1" max="3650" placeholder="90">
             <div class="hint">How long normalized DNS query events stay in data/dns.db (1–3650 days).</div></div>
           <div class="fld"><label for="dns-storeallowed">Store allowed queries</label>
             <label class="chkline"><input id="dns-storeallowed" type="checkbox"> Store allowed queries as well as blocked and rewrite events</label>
-            <div class="hint">Off by default to keep the local database small; AdGuard's own stats still provide top queried domains and totals.</div></div>
+            <div class="hint" id="dns-storeallowed-hint">Off by default to keep the local database small; the DNS source's own stats still provide top queried domains and totals.</div></div>
           <div class="fld"><label for="dns-enabled">State</label>
             <label class="chkline"><input id="dns-enabled" type="checkbox"> Enable DNS query polling</label></div>
         </div>
@@ -1605,7 +1605,7 @@ instead of days and shown from any device on your LAN or tailnet.</p>
               <td>Optional <b>WAN exposure</b> panel on Overview: hourly or on-change checks, cached result and status; off by default, only the router's WAN IP is sent.</td>
             </tr>
             <tr>
-              <td><b><a href="https://adguard.com/adguard-home/overview.html" target="_blank" rel="noopener noreferrer">AdGuard Home</a></b> — DNS filtering resolver. ARGUS polls its query log and statistics read-only; Pi-hole and Diversion are planned provider choices (shown as Coming soon).</td>
+              <td><b><a href="https://adguard.com/adguard-home/overview.html" target="_blank" rel="noopener noreferrer">AdGuard Home</a></b> — DNS filtering resolver. ARGUS polls its query log and statistics read-only. <b>Pi-hole</b> v6 is also supported through its read-only API; Diversion is a planned provider choice (shown as Coming soon).</td>
               <td><b>DNS tab:</b> summary of queries, blocks and block rate; top blocked domains; top clients with IP and hostname; blocked-by filter/reason breakdown; recent query log with search and verdict filters; optional polling and retention; version and update status on the Update tab. ARGUS never changes filters or block rules.</td>
             </tr>
             <tr>
@@ -1721,7 +1721,7 @@ instead of days and shown from any device on your LAN or tailnet.</p>
           </div>
           <div style="background:var(--panel4);border:1px solid var(--line);border-radius:5px;padding:11px 13px">
             <div class="pk" style="color:var(--label);font-size:11px;text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px">DNS filtering — Pi-hole</div>
-            <p style="margin:0 0 7px;font-size:12.8px;line-height:1.6"><b>Pi-hole</b> is a community DNS sinkhole from <b>Pi-hole LLC and contributors</b> that blocks ads and trackers at the network level and keeps query and statistics data. ARGUS support for Pi-hole is planned for a future release. <b>ARGUS is independent and not affiliated with or endorsed by Pi-hole.</b></p>
+            <p style="margin:0 0 7px;font-size:12.8px;line-height:1.6"><b>Pi-hole</b> is a community DNS sinkhole from <b>Pi-hole LLC and contributors</b> that blocks ads and trackers at the network level and keeps query and statistics data. ARGUS reads Pi-hole v6 stats, blocklists and the query log through its read-only API. <b>ARGUS is independent and not affiliated with or endorsed by Pi-hole.</b></p>
             <div style="font-size:12.5px"><a href="https://pi-hole.net/" target="_blank" rel="noopener noreferrer" style="color:var(--accentText)">pi-hole.net</a> · <a href="https://github.com/pi-hole/pi-hole" target="_blank" rel="noopener noreferrer" style="color:var(--accentText)">github.com/pi-hole/pi-hole</a></div>
           </div>
           <div style="background:var(--panel4);border:1px solid var(--line);border-radius:5px;padding:11px 13px">
@@ -1737,7 +1737,6 @@ instead of days and shown from any device on your LAN or tailnet.</p>
 
   <footer class="foot">
     <div class="footline">ARGUS · Analytics, Router, Gateway, Unified Security</div>
-    <div class="footline" style="margin-top:5px">Built on the <a href="https://www.asuswrt-merlin.net/" target="_blank" rel="noopener noreferrer">Asuswrt-Merlin firmware</a> · blocks enforced by <a href="https://github.com/Adamm00/IPSet_ASUS" target="_blank" rel="noopener noreferrer">Skynet</a></div>
     <div class="footline" style="margin-top:5px">Built by <a href="https://github.com/theorangedynamo" target="_blank" rel="noopener noreferrer">theorangedynamo</a></div>
   </footer>
 </div>
@@ -3357,9 +3356,15 @@ function dnsBars(elId, rows, labelKey) {
     return `<div class="brow wide"><span class="nm" title="${esc(label)}">${esc(label)}</span><span class="val">${fmt(r.hits || 0)}</span><span class="track"><span class="fill" style="width:${pct}%"></span></span></div>`;
   }).join("") : '<div class="empty">no data yet</div>';
 }
+function dnsProviderLabel(d) {
+  const cfg = (d && d.config) || {};
+  const p = ((d && d.providers) || []).find(x => x.id === (cfg.provider || "adguard"));
+  return p ? (p.label || p.id) : (cfg.provider === "pihole" ? "Pi-hole" : "AdGuard Home");
+}
 function renderDns(d) {
   const providers = d.providers || [];
-  const statusLabels = {live: "Live", not_configured: "Not configured", disabled: "Disabled", connecting: "Connecting", error: "Error", coming_soon: "Coming soon"};
+  const providerName = dnsProviderLabel(d);
+  const statusLabels = {live: "Live", not_configured: "Not configured", disabled: "Disabled", connecting: "Connecting", error: "Error", available: "Available", coming_soon: "Coming soon"};
   $("dns-providers").innerHTML = providers.map(p => {
     const st = p.status || "coming_soon";
     let badge = '<span class="badge dim">' + esc(statusLabels[st] || st) + '</span>';
@@ -3369,11 +3374,11 @@ function renderDns(d) {
     return `<div class="rcard"><div class="rk">${esc(p.label || p.id)}</div><div class="rv">${badge}</div><div class="rsub">${esc(p.description || "")}</div></div>`;
   }).join("");
   const st = d.status || {};
-  $("dns-meta").textContent = !d.enabled ? "not configured" : (st.last_error ? "source error" : (st.last_ok ? "AdGuard Home · live" : "connecting…"));
+  $("dns-meta").textContent = !d.enabled ? "not configured" : (st.last_error ? "source error" : (st.last_ok ? providerName + " · live" : "connecting…"));
   const dis = $("dns-disabled"), body = $("dns-body");
   if (!d.enabled) {
     dis.hidden = false;
-    dis.innerHTML = '<div><b>DNS filtering is not connected.</b> Add your AdGuard Home URL and credentials in <b>Setup → DNS filtering</b>. Pi-hole and Diversion support is coming soon.</div>';
+    dis.innerHTML = '<div><b>DNS filtering is not connected.</b> Add your AdGuard Home or Pi-hole URL and credentials in <b>Setup → DNS filtering</b>. Diversion support is coming soon.</div>';
     body.hidden = true;
     return;
   }
@@ -3381,7 +3386,7 @@ function renderDns(d) {
   body.hidden = false;
   const s = d.summary || {};
   const cards = [
-    ["DNS queries", fmt(s.queries || 0), "AdGuard stats window"],
+    ["DNS queries", fmt(s.queries || 0), providerName + " stats window"],
     ["Blocked", fmt(s.blocked || 0), "filter lists"],
     ["Block rate", (s.block_rate ?? 0) + "%", "blocked / queries"],
     ["Blocked domains", fmt(s.blocked_domains || 0), "stored in ARGUS"],
@@ -3400,12 +3405,12 @@ function renderDns(d) {
     const badge = r.verdict === "blocked" ? '<span class="badge warn">blocked</span>' : (r.verdict === "rewrite" ? '<span class="badge">rewrite</span>' : '<span class="badge ok">allowed</span>');
     const fr = [r.filter_name, r.rule_text].filter(Boolean).join(" · ") || r.reason || "";
     return `<tr><td>${esc(dnsWhen(r.ts))}</td><td>${esc(r.client_name || r.client_ip || "—")}</td><td class="wrap-cell">${esc(r.domain)}</td><td>${esc(r.qtype || "")}</td><td>${badge}</td><td class="wrap-cell">${esc(fr)}</td><td class="wrap-cell">${esc(r.answer || "")}</td></tr>`;
-  }).join("") : '<tr><td colspan="7" class="empty">No stored DNS events yet. ARGUS stores blocked and rewrite events as it polls AdGuard.</td></tr>';
+  }).join("") : '<tr><td colspan="7" class="empty">No stored DNS events yet. ARGUS stores blocked events as it polls the DNS source.</td></tr>';
   const parts = [];
   if (d.tracked_from) parts.push("Stored events from " + dnsWhen(d.tracked_from));
-  if (d.stats_at) parts.push("AdGuard stats refreshed " + dnsWhen(d.stats_at));
+  if (d.stats_at) parts.push(providerName + " stats refreshed " + dnsWhen(d.stats_at));
   if (st.last_error) parts.push("Last error: " + st.last_error);
-  parts.push("Totals use AdGuard's shared stats window; recent rows come from ARGUS polling.");
+  parts.push("Totals use " + providerName + "'s stats window; recent rows come from ARGUS polling.");
   $("dns-foot").textContent = parts.join(" · ");
 }
 async function loadDns() {
@@ -3473,6 +3478,7 @@ async function loadSetup(force) {
         $("dns-ret").value = dc.raw_retention_days ?? 90;
         $("dns-storeallowed").checked = !!dc.store_allowed;
         $("dns-enabled").checked = !!dc.enabled;
+        syncDnsProviderFields();
       }
     }
     $("cf-pushurl").placeholder = location.origin;
@@ -3528,6 +3534,17 @@ async function setupSave() {
     setupMsg("err", "✗ " + esc(String(e)));
   }
 }
+function syncDnsProviderFields() {
+  if (!$("dns-provider")) return;
+  const p = $("dns-provider").value;
+  const pihole = p === "pihole";
+  if ($("dns-user-fld")) $("dns-user-fld").hidden = pihole;
+  if ($("dns-url-label")) $("dns-url-label").textContent = pihole ? "Pi-hole URL" : "AdGuard Home URL";
+  if ($("dns-url")) $("dns-url").placeholder = pihole ? "http://192.168.1.20:8080" : "http://192.168.1.30:3001";
+  if ($("dns-url-hint")) $("dns-url-hint").textContent = pihole ? "Base URL of the Pi-hole v6 web interface (no /admin required)." : "Base URL of the primary AdGuard Home admin interface (usually port 3001).";
+  if ($("dns-poll-hint")) $("dns-poll-hint").textContent = "How often ARGUS reads " + (pihole ? "Pi-hole's" : "AdGuard's") + " query log (15–3600 s).";
+  if ($("dns-storeallowed-hint")) $("dns-storeallowed-hint").textContent = "Off by default to keep the local database small; " + (pihole ? "Pi-hole's" : "AdGuard's") + " own stats still provide top queried domains and totals.";
+}
 function dnsSetupForm() {
   return {config: {
     provider: $("dns-provider").value,
@@ -3565,7 +3582,8 @@ async function dnsTestSettings() {
     const r = await fetch("/api/dns/test", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(dnsSetupForm())});
     const d = await r.json();
     if (!d.ok) { dnsSetupMsg("err", "✗ " + esc(d.error || "connection failed")); return; }
-    dnsSetupMsg("ok", "✓ " + esc(d.message || "Connected") + (d.version ? " · AdGuard " + esc(d.version) : "") + (d.queries != null ? " · " + fmt(d.queries) + " queries, " + fmt(d.blocked || 0) + " blocked" : ""));
+    const pname = $("dns-provider") && $("dns-provider").value === "pihole" ? "Pi-hole " : "AdGuard ";
+    dnsSetupMsg("ok", "✓ " + esc(d.message || "Connected") + (d.version ? " · " + pname + esc(d.version) : "") + (d.ftl_version ? " · FTL " + esc(d.ftl_version) : "") + (d.queries != null ? " · " + fmt(d.queries) + " queries, " + fmt(d.blocked || 0) + " blocked" : ""));
   } catch (e) { dnsSetupMsg("err", "✗ " + esc(String(e))); }
 }
 let MCP_STATE = null;
@@ -3745,6 +3763,7 @@ $("setup-save").addEventListener("click", setupSave);
 if ($("dns-save-btn")) {
   $("dns-save-btn").addEventListener("click", dnsSaveSettings);
   $("dns-test-btn").addEventListener("click", dnsTestSettings);
+  $("dns-provider").addEventListener("change", () => { $("dns-pass").value = ""; $("dns-pass").placeholder = "not set"; syncDnsProviderFields(); });
   $("dns-refresh").addEventListener("click", loadDns);
   $("dns-verdict").addEventListener("change", () => { if (curTab === "dns") loadDns(); });
   $("dns-search").addEventListener("input", () => { clearTimeout(dnsSearchTimer); dnsSearchTimer = setTimeout(() => { if (curTab === "dns") loadDns(); }, 250); });

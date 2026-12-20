@@ -37,14 +37,14 @@ The landing page answers "what is happening on my network right now?" for the se
 
 ## DNS
 
-The **DNS** tab shows what a DNS filter is blocking. **AdGuard Home** is supported now; **Pi-hole** and **Diversion** are shown as *Coming soon* provider cards.
+The **DNS** tab shows what a DNS filter is blocking. **AdGuard Home** and **Pi-hole v6** are supported; **Diversion** is shown as a *Coming soon* provider card.
 
-- Provider cards report whether the source is live, not configured, disabled, failed or coming soon.
-- Summary cards show DNS queries, blocked queries, block rate, blocked domains and clients from AdGuard's shared stats window.
+- Provider cards report whether the source is live, available, not configured, disabled, failed or coming soon.
+- Summary cards show DNS queries, blocked queries, block rate, blocked domains and clients from the enabled provider's stats window.
 - Top blocked domains, top clients and the filter/reason that blocked them.
 - Recent DNS activity table with time, device, domain, type, verdict, filter/rule and answer, plus search and verdict filters.
-- ARGUS stores blocked and rewrite events in `data/dns.db` as it polls every 60 seconds; AdGuard's own query log is an in-memory buffer, so ARGUS history starts when polling begins.
-- Read-only: ARGUS never changes AdGuard filters or block rules.
+- ARGUS stores blocked events in `data/dns.db` as it polls every 60 seconds (plus rewrites and allowed queries when enabled); AdGuard's query log is an in-memory buffer and Pi-hole keeps its own query database, so ARGUS history starts when polling begins.
+- Read-only: ARGUS never changes DNS filters, Pi-hole blocklists or block rules.
 
 ## Traffic
 

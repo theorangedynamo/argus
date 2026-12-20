@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.13 - 2026-12-20
+
+- Pi-hole v6 is now a live DNS provider alongside AdGuard Home: Setup provider choice, read-only `/api` auth (cached session), stats, blocklists, query log, top blocked domains/clients, filter breakdown and Investigate search.
+- Pi-hole password is write-only; Pi-hole GitHub release check feeds the Update tab and the Software updates available alert rule.
+- Switching DNS providers clears the previous product's password and isolates stored DNS rows by source in the DNS tab.
+- Pi-hole auth retries with cached sessions, friendly rate-limit errors, and URL normalization for `/admin` or `/api` suffixes.
+- Footer trimmed to ARGUS name and Built by theorangedynamo; About page keeps the credit and project details.
+- Docs and README updated for Pi-hole v6.
+
 ## 1.0.12 - 2026-12-19
 
 - Setup → Storage & cleanup now has its own **Automatic cleanup** enable/disable box and **Delete records older than** dropdown with the same presets as Purge old data: 30, 90, 180, 365 (1 year), 730 (2 years), 1825 (5 years) or custom 1–3650 days.

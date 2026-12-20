@@ -53,7 +53,7 @@ ARGUS is independent and not affiliated with or endorsed by ASUS, Asuswrt-Merlin
 - [Skynet](https://github.com/Adamm00/IPSet_ASUS) — firewall add-on and block history
 - [TAILMON](https://github.com/ViktorJp/TAILMON) — optional Tailscale setup for routers
 - [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) — DNS filtering source for the DNS tab
-- [Pi-hole](https://pi-hole.net/) — DNS sinkhole (support coming soon)
+- [Pi-hole](https://pi-hole.net/) — DNS sinkhole, supported via its v6 read-only API
 - [Diversion](https://diversion.ch/) — router-side DNS ad blocker (support coming soon)
 - Trend Micro AiProtection and ASUS Traffic Analyzer — router-side protection and DPI
 - [ipdeny](https://www.ipdeny.com/) — IP-to-country data

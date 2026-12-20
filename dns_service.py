@@ -1,9 +1,8 @@
 """DNS filtering support for ARGUS.
 
-AdGuard Home is implemented now through its read-only HTTP API.  Pi-hole and
-Diversion are represented by provider metadata/status entries so the UI can show
-them as coming soon and future adapters can plug into the same normalized
-storage/API without changing the tab, database schema or Setup flow.
+AdGuard Home and Pi-hole v6 are implemented through their read-only HTTP APIs.
+Both normalize into the same dns_queries table so the DNS tab, Investigate and
+Setup flow stay provider-agnostic.  Diversion remains a coming-soon placeholder.
 
 All credentials live in data/dns.json (mode 600); the public API returns only a
 ``has_password`` boolean.  ARGUS never writes to the DNS provider.
@@ -36,9 +35,8 @@ PROVIDERS = [
         "id": "pihole",
         "label": "Pi-hole",
         "project_url": "https://pi-hole.net/",
-        "available": False,
-        "status": "coming_soon",
-        "description": "DNS sinkhole; v6/v5 query-log adapter planned.",
+        "available": True,
+        "description": "Pi-hole v6 DNS sinkhole; read-only API (query log, stats, blocklists).",
     },
     {
         "id": "diversion",
@@ -87,6 +85,8 @@ CREATE TABLE IF NOT EXISTS dns_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) 
 """
 
 _POLL_LOCK = threading.Lock()
+_PIHOLE_LOCK = threading.Lock()
+_PIHOLE_SESSIONS = {}
 
 
 def _config_path(data_dir):
@@ -153,8 +153,8 @@ def save_config(data_dir, patch):
         provider = str(patch.get("provider") or "adguard").strip().lower()
         if provider not in ("adguard", "pihole", "diversion"):
             return None, "unsupported DNS provider"
-        if provider != "adguard":
-            return None, "Pi-hole and Diversion support is coming soon"
+        if provider == "diversion":
+            return None, "Diversion support is coming soon"
         new["provider"] = provider
     if "url" in patch:
         url = str(patch.get("url") or "").strip().rstrip("/")
@@ -165,6 +165,10 @@ def save_config(data_dir, patch):
         new["username"] = str(patch.get("username") or "").strip()[:120]
     if "password" in patch and patch.get("password") not in (None, ""):
         new["password"] = str(patch.get("password"))[:500]
+    provider_changed = str(new.get("provider") or "adguard").lower() != str(cur.get("provider") or "adguard").lower()
+    if provider_changed and patch.get("password") in (None, ""):
+        # Never carry the previous provider's password into a different product.
+        new["password"] = ""
     if "enabled" in patch:
         new["enabled"] = _bool(patch.get("enabled"))
     if "store_allowed" in patch:
@@ -180,14 +184,16 @@ def save_config(data_dir, patch):
         except Exception:
             return None, "Retention must be 1–3650 days"
     if new.get("enabled") and not new.get("url"):
-        return None, "Add the AdGuard Home URL before enabling DNS filtering"
+        return None, "Add the %s URL before enabling DNS filtering" % ("Pi-hole" if new.get("provider") == "pihole" else "AdGuard Home")
+    if new.get("enabled") and new.get("provider") == "pihole" and not new.get("password"):
+        return None, "Add the Pi-hole password before enabling DNS filtering"
     connection_changed = (
         new.get("url") != cur.get("url") or new.get("username") != cur.get("username")
         or new.get("provider") != cur.get("provider")
         or ("password" in patch and patch.get("password") not in (None, "") and new.get("password") != cur.get("password"))
     )
     _atomic_write(_config_path(data_dir), (json.dumps(new, indent=2, sort_keys=True) + "\n").encode())
-    if connection_changed and new.get("provider") == "adguard":
+    if connection_changed and new.get("provider") in ("adguard", "pihole"):
         # Old status/stats belong to the previous connection; force a fresh poll/status.
         _meta_set(data_dir, "status", "{}")
         _meta_set(data_dir, "stats", "{}")
@@ -260,10 +266,16 @@ def public_state(data_dir):
         ag_status = "live"
     else:
         ag_status = "connecting"
+    active = str(cfg.get("provider") or "adguard").lower()
     providers = []
     for p in PROVIDERS:
         item = dict(p)
-        item["status"] = ag_status if p["id"] == "adguard" else "coming_soon"
+        if p["id"] == active:
+            item["status"] = ag_status
+        elif not p.get("available"):
+            item["status"] = "coming_soon"
+        else:
+            item["status"] = "available"
         providers.append(item)
     return {
         "config": {
@@ -406,19 +418,257 @@ def _adguard_poll(cfg):
     return {"events": events, "stats": stats, "status": status, "filters": filters}
 
 
+# ---------------------------------------------------------------- Pi-hole v6 provider
+#
+# Pi-hole v6 exposes a JSON API under /api. Authentication is a short-lived
+# session SID from POST /api/auth, sent as X-FTL-SID on every read-only call.
+# ARGUS only reads stats, lists and the query log; it never changes Pi-hole
+# settings, blocklists or blocking state.
+
+PIHOLE_BLOCKED_STATUSES = {
+    "GRAVITY", "GRAVITY_CNAME", "REGEX", "REGEX_CNAME", "DENYLIST",
+    "DENYLIST_CNAME", "EXTERNAL_BLOCKED_IP", "EXTERNAL_BLOCKED_NULL",
+    "EXTERNAL_BLOCKED_NXRA",
+}
+
+
+def _pihole_base(cfg):
+    base = str(cfg.get("url") or "").rstrip("/")
+    if not base:
+        raise ValueError("Pi-hole URL is not configured")
+    if base.endswith("/admin"):
+        base = base[:-6]
+    if base.endswith("/api"):
+        base = base[:-4]
+    return base
+
+
+def _pihole_request(cfg, path, sid=None, body=None, timeout=12):
+    """Call one Pi-hole v6 API path; optionally authenticate first."""
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "ARGUS/1.0 (self-hosted ASUS router dashboard)",
+    }
+    if sid:
+        headers["X-FTL-SID"] = sid
+    data = None
+    method = "GET"
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body).encode("utf-8")
+        method = "POST"
+    req = urllib.request.Request(_pihole_base(cfg) + path, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read(16 * 1024 * 1024)
+    return json.loads(raw.decode("utf-8", "replace"))
+
+
+def _pihole_session_key(cfg):
+    password = str(cfg.get("password") or "")
+    return (_pihole_base(cfg), hashlib.sha256(password.encode("utf-8")).hexdigest())
+
+
+def _pihole_clear_session(cfg):
+    key = _pihole_session_key(cfg)
+    with _PIHOLE_LOCK:
+        _PIHOLE_SESSIONS.pop(key, None)
+
+
+def _pihole_login(cfg, force=False):
+    """Create/reuse a read-only Pi-hole session and return its SID."""
+    if not cfg.get("password"):
+        raise ValueError("Pi-hole password is not configured")
+    key = _pihole_session_key(cfg)
+    now = time.time()
+    if not force:
+        with _PIHOLE_LOCK:
+            cached = _PIHOLE_SESSIONS.get(key)
+            if cached and cached[1] > now + 30:
+                return cached[0]
+    try:
+        data = _pihole_request(cfg, "/api/auth", body={"password": cfg.get("password") or ""})
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise ValueError("Pi-hole is rate-limiting login attempts — wait a minute and retry")
+        raise
+    session = data.get("session") if isinstance(data, dict) else None
+    sid = str((session or {}).get("sid") or "").strip() if isinstance(session, dict) else ""
+    if not sid or not (session or {}).get("valid", False):
+        raise ValueError("Pi-hole login failed — check the password")
+    try:
+        validity = int((session or {}).get("validity") or 1800)
+    except Exception:
+        validity = 1800
+    ttl = max(60, min(validity - 60, 1500))
+    with _PIHOLE_LOCK:
+        _PIHOLE_SESSIONS[key] = (sid, now + ttl)
+    return sid
+
+
+def _pihole_get(cfg, path):
+    """Authenticated read with one automatic re-login if the session expired."""
+    sid = _pihole_login(cfg)
+    try:
+        return _pihole_request(cfg, path, sid=sid)
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            _pihole_clear_session(cfg)
+            sid = _pihole_login(cfg, force=True)
+            return _pihole_request(cfg, path, sid=sid)
+        raise
+
+
+def _pihole_counts(items, key, value_key):
+    out = []
+    for it in (items or [])[:12]:
+        if isinstance(it, dict):
+            k = str(it.get(key) or "").strip()
+            if k:
+                out.append({k: int(it.get(value_key) or 0)})
+    return out
+
+
+def _normalize_pihole_query(entry, filters=None):
+    """Convert one Pi-hole /api/queries row into the shared dns_queries shape."""
+    if not isinstance(entry, dict):
+        return None
+    domain = str(entry.get("domain") or "").strip().lower()
+    if not domain:
+        return None
+    client = entry.get("client") if isinstance(entry.get("client"), dict) else {}
+    client_ip = str(client.get("ip") or "").strip()
+    client_name = str(client.get("name") or "").strip()
+    status = str(entry.get("status") or "").strip().upper()
+    verdict = "blocked" if status in PIHOLE_BLOCKED_STATUSES else "allowed"
+    reply = entry.get("reply") if isinstance(entry.get("reply"), dict) else {}
+    try:
+        elapsed = float(reply.get("time") or 0) * 1000.0
+    except Exception:
+        elapsed = 0.0
+    filter_name = ""
+    lid = entry.get("list_id")
+    if status.startswith("GRAVITY"):
+        filter_name = "Gravity"
+    elif status in ("DENYLIST", "DENYLIST_CNAME"):
+        filter_name = "Exact denylist"
+    elif status in ("REGEX", "REGEX_CNAME"):
+        filter_name = "Regex denylist"
+    elif lid is not None:
+        try:
+            filter_name = str((filters or {}).get(int(lid)) or "")
+        except Exception:
+            filter_name = ""
+    try:
+        ts = int(float(entry.get("time") or 0))
+    except Exception:
+        ts = int(time.time())
+    raw_id = str(entry.get("id") if entry.get("id") is not None else "")
+    key_src = "|".join(["pihole", raw_id, str(entry.get("time") or ""), client_ip, domain,
+                        str(entry.get("type") or ""), status])
+    return {
+        "source": "pihole", "ts": ts, "client_ip": client_ip, "client_name": client_name,
+        "domain": domain, "qtype": str(entry.get("type") or ""), "verdict": verdict,
+        "reason": status[:120], "filter_name": filter_name, "rule_text": "",
+        "answer": str(reply.get("type") or "")[:60],
+        "upstream": str(entry.get("upstream") or "")[:300], "elapsed_ms": elapsed,
+        "event_key": hashlib.sha1(key_src.encode("utf-8", "replace")).hexdigest(),
+    }
+
+
+def _pihole_poll(cfg):
+    """Fetch Pi-hole status, stats, blocklists and the latest query-log page."""
+    version = _pihole_get(cfg, "/api/info/version")
+    summary = _pihole_get(cfg, "/api/stats/summary")
+    top_blocked = _pihole_get(cfg, "/api/stats/top_domains?blocked=true&count=12")
+    top_queried = _pihole_get(cfg, "/api/stats/top_domains?blocked=false&count=12")
+    top_clients = _pihole_get(cfg, "/api/stats/top_clients?blocked=false&count=12")
+    try:
+        blocking = _pihole_get(cfg, "/api/dns/blocking")
+    except Exception:
+        blocking = {"blocking": "enabled"}
+    filters = {}
+    try:
+        for kind in ("block", "allow"):
+            ld = _pihole_get(cfg, "/api/lists?type=" + kind)
+            for lst in (ld.get("lists") or []):
+                if isinstance(lst, dict) and lst.get("id") is not None:
+                    filters[int(lst["id"])] = str(lst.get("comment") or lst.get("address") or "Filter list")
+    except Exception:
+        pass
+    log = _pihole_get(cfg, "/api/queries?length=1000")
+    events = []
+    for entry in (log.get("queries") or []):
+        ev = _normalize_pihole_query(entry, filters)
+        if ev:
+            events.append(ev)
+    q = summary.get("queries") if isinstance(summary.get("queries"), dict) else {}
+    ver = version.get("version") if isinstance(version.get("version"), dict) else {}
+    core = ((ver.get("core") or {}).get("local") or {}).get("version") or ""
+    web = ((ver.get("web") or {}).get("local") or {}).get("version") or ""
+    ftl = ((ver.get("ftl") or {}).get("local") or {}).get("version") or ""
+    clients = top_clients.get("clients") if isinstance(top_clients.get("clients"), list) else []
+    client_counts = []
+    for c in clients[:12]:
+        if not isinstance(c, dict):
+            continue
+        ip = str(c.get("ip") or "").strip()
+        if ip:
+            client_counts.append({ip: int(c.get("count") or 0)})
+    stats = {
+        "provider": "pihole",
+        "num_dns_queries": int(q.get("total") or 0),
+        "num_blocked_filtering": int(q.get("blocked") or 0),
+        "percent_blocked": float(q.get("percent_blocked") or 0),
+        "unique_domains": int(q.get("unique_domains") or 0),
+        "top_blocked_domains": _pihole_counts(top_blocked.get("domains"), "domain", "count"),
+        "top_queried_domains": _pihole_counts(top_queried.get("domains"), "domain", "count"),
+        "top_clients": client_counts,
+    }
+    status = {
+        "version": str(core),
+        "ftl_version": str(ftl),
+        "web_version": str(web),
+        "running": True,
+        "protection_enabled": str((blocking or {}).get("blocking") or "").lower() == "enabled",
+    }
+    return {"events": events, "stats": stats, "status": status, "filters": filters}
+
+
+def _pihole_test(cfg):
+    version = _pihole_get(cfg, "/api/info/version")
+    summary = _pihole_get(cfg, "/api/stats/summary")
+    try:
+        blocking = _pihole_get(cfg, "/api/dns/blocking")
+    except Exception:
+        blocking = {"blocking": "enabled"}
+    ver = version.get("version") if isinstance(version.get("version"), dict) else {}
+    core = ((ver.get("core") or {}).get("local") or {}).get("version") or ""
+    ftl = ((ver.get("ftl") or {}).get("local") or {}).get("version") or ""
+    q = summary.get("queries") if isinstance(summary.get("queries"), dict) else {}
+    return {"ok": True, "message": "Connected to Pi-hole",
+            "version": str(core), "ftl_version": str(ftl), "running": True,
+            "protection_enabled": str((blocking or {}).get("blocking") or "").lower() == "enabled",
+            "queries": int(q.get("total") or 0), "blocked": int(q.get("blocked") or 0)}
+
+
 def test_connection(data_dir, draft=None):
-    """Test an AdGuard Home connection using saved settings plus optional draft fields."""
-    cfg = load_config(data_dir)
+    """Test the selected DNS provider using saved settings plus optional draft fields."""
+    saved_cfg = load_config(data_dir)
+    cfg = dict(saved_cfg)
     if isinstance(draft, dict):
         for k in ("provider", "url", "username", "password"):
             if k in draft and draft.get(k) not in (None, ""):
                 cfg[k] = draft[k]
+        if str(cfg.get("provider") or "adguard").lower() != str(saved_cfg.get("provider") or "adguard").lower() and draft.get("password") in (None, ""):
+            cfg["password"] = ""
     provider = str(cfg.get("provider") or "adguard").lower()
-    if provider != "adguard":
-        return {"ok": False, "error": "Pi-hole and Diversion support is coming soon"}
+    if provider == "diversion":
+        return {"ok": False, "error": "Diversion support is coming soon"}
     if not cfg.get("url"):
-        return {"ok": False, "error": "Add the AdGuard Home URL first"}
+        return {"ok": False, "error": "Add the %s URL first" % ("Pi-hole" if provider == "pihole" else "AdGuard Home")}
     try:
+        if provider == "pihole":
+            return _pihole_test(cfg)
         status = _agh_request(cfg, "/control/status")
         stats = _agh_request(cfg, "/control/stats")
         return {"ok": True, "message": "Connected to AdGuard Home",
@@ -426,6 +676,11 @@ def test_connection(data_dir, draft=None):
                 "protection_enabled": bool(status.get("protection_enabled")),
                 "queries": stats.get("num_dns_queries"), "blocked": stats.get("num_blocked_filtering")}
     except urllib.error.HTTPError as e:
+        if provider == "pihole":
+            msg = "Pi-hole rejected the request (HTTP %s)" % e.code
+            if e.code in (401, 403):
+                msg = "Pi-hole login failed — check the password"
+            return {"ok": False, "error": msg}
         msg = "AdGuard rejected the request (HTTP %s)" % e.code
         if e.code == 401:
             msg = "AdGuard login failed — check username and password"
@@ -475,12 +730,12 @@ def poll_once(data_dir, force=False):
         if not cfg.get("enabled") or not cfg.get("url"):
             return {"ok": False, "error": "DNS filtering is not enabled"}
         provider = str(cfg.get("provider") or "adguard").lower()
-        if provider != "adguard":
-            _set_status(data_dir, {"last_error": "Pi-hole and Diversion support is coming soon"})
-            return {"ok": False, "error": "Pi-hole and Diversion support is coming soon"}
+        if provider == "diversion":
+            _set_status(data_dir, {"last_error": "Diversion support is coming soon"})
+            return {"ok": False, "error": "Diversion support is coming soon"}
         now = int(time.time())
         try:
-            res = _adguard_poll(cfg)
+            res = _pihole_poll(cfg) if provider == "pihole" else _adguard_poll(cfg)
             events = res["events"]
             if not cfg.get("store_allowed"):
                 events = [e for e in events if e.get("verdict") in ("blocked", "rewrite")]
@@ -495,16 +750,26 @@ def poll_once(data_dir, force=False):
                 "events_added": added,
             })
             _prune(data_dir, cfg.get("raw_retention_days") or 90, now)
-            # A successful poll is also a good moment to refresh the AdGuard version check.
+            # A successful poll is also a good moment to refresh the DNS version check.
             try:
-                maybe_agh_update_check(data_dir)
+                if provider == "pihole":
+                    maybe_pihole_update_check(data_dir)
+                else:
+                    maybe_agh_update_check(data_dir)
             except Exception:
                 pass
             return {"ok": True, "added": added, "events": len(events)}
         except urllib.error.HTTPError as e:
-            msg = "AdGuard HTTP %s" % e.code
-            if e.code == 401:
-                msg = "AdGuard login failed — check username and password"
+            if provider == "pihole":
+                msg = "Pi-hole HTTP %s" % e.code
+                if e.code in (401, 403):
+                    msg = "Pi-hole login failed — check the password"
+                elif e.code == 429:
+                    msg = "Pi-hole is rate-limiting requests — wait a minute"
+            else:
+                msg = "AdGuard HTTP %s" % e.code
+                if e.code == 401:
+                    msg = "AdGuard login failed — check username and password"
             _set_status(data_dir, {"last_poll": now, "last_error": msg})
             return {"ok": False, "error": msg}
         except Exception as e:
@@ -585,11 +850,84 @@ def maybe_agh_update_check(data_dir, force=False, now=None):
     return res
 
 
+PIHOLE_RELEASE_URL = "https://api.github.com/repos/pi-hole/pi-hole/releases/latest"
+PIHOLE_RELEASES_PAGE = "https://github.com/pi-hole/pi-hole/releases"
+PIHOLE_UPDATE_INTERVAL = 21600
+
+
+def _pihole_update_path(data_dir):
+    return os.path.join(data_dir, "pihole_update.json")
+
+
+def read_pihole_update(data_dir):
+    try:
+        d = json.load(open(_pihole_update_path(data_dir)))
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
+def maybe_pihole_update_check(data_dir, force=False, now=None):
+    """Check the latest stable Pi-hole release when it is the enabled DNS source."""
+    cfg = load_config(data_dir)
+    if str(cfg.get("provider") or "adguard") != "pihole" or not cfg.get("enabled") or not cfg.get("url"):
+        return read_pihole_update(data_dir)
+    now = int(now or time.time())
+    prev = read_pihole_update(data_dir)
+    if not force and prev and prev.get("checked_at"):
+        retry = 900 if prev.get("ok") is False else PIHOLE_UPDATE_INTERVAL
+        if now - int(prev.get("checked_at") or 0) < retry:
+            return prev
+    current = str(_status(data_dir).get("version") or "").strip()
+    try:
+        req = urllib.request.Request(PIHOLE_RELEASE_URL, headers={
+            "User-Agent": "ARGUS/1.0 (self-hosted ASUS router dashboard)",
+            "Accept": "application/vnd.github+json",
+        })
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.loads(r.read(262144).decode("utf-8", "replace"))
+        latest = str(data.get("tag_name") or "").strip().lstrip("vV")
+        if not latest:
+            raise ValueError("no tag_name in Pi-hole release response")
+        res = {"checked_at": now, "ok": True, "current": current, "latest": latest,
+               "url": str(data.get("html_url") or PIHOLE_RELEASES_PAGE),
+               "published_at": str(data.get("published_at") or ""), "error": None,
+               "update_available": bool(current and _ver_tuple(latest) > _ver_tuple(current))}
+    except Exception as e:
+        res = dict(prev or {"current": current, "latest": "", "url": PIHOLE_RELEASES_PAGE,
+                            "published_at": "", "update_available": False})
+        res.update({"checked_at": now, "ok": False, "current": current, "error": str(e)[:200]})
+    try:
+        _atomic_write(_pihole_update_path(data_dir), json.dumps(res).encode())
+    except Exception:
+        pass
+    return res
+
+
 def project_update_info(data_dir):
     """Update-tab card for the single enabled DNS source; hidden unless enabled + configured."""
     cfg = load_config(data_dir)
-    if not cfg.get("enabled") or not cfg.get("url") or str(cfg.get("provider") or "adguard") != "adguard":
+    provider = str(cfg.get("provider") or "adguard").lower()
+    if not cfg.get("enabled") or not cfg.get("url") or provider not in ("adguard", "pihole"):
         return {"enabled": False}
+    if provider == "pihole":
+        res = read_pihole_update(data_dir) or {}
+        current = str(_status(data_dir).get("version") or res.get("current") or "").strip().lstrip("vV")
+        latest = str(res.get("latest") or "").strip().lstrip("vV")
+        return {
+            "enabled": True,
+            "id": "pihole",
+            "name": "Pi-hole",
+            "current": current,
+            "latest": latest,
+            "update_available": bool(current and latest and _ver_tuple(latest) > _ver_tuple(current)),
+            "checked_at": res.get("checked_at"),
+            "ok": res.get("ok"),
+            "error": res.get("error"),
+            "url": res.get("url") or PIHOLE_RELEASES_PAGE,
+            "interval": PIHOLE_UPDATE_INTERVAL,
+            "source": "github.com/pi-hole/pi-hole",
+        }
     res = read_agh_update(data_dir) or {}
     current = str(_status(data_dir).get("version") or res.get("current") or "").strip().lstrip("vV")
     latest = str(res.get("latest") or "").strip().lstrip("vV")
@@ -710,41 +1048,42 @@ def payload(data_dir, search="", client="", verdict="", limit=100, from_ts=None,
     now = int(time.time())
     to_ts = int(to_ts or now)
     from_ts = int(from_ts or (to_ts - DAY))
+    active_source = str(cfg.get("provider") or "adguard").lower()
     try:
         con = sqlite3.connect(_db_path(data_dir), timeout=20)
         con.row_factory = sqlite3.Row
         try:
-            row = con.execute("SELECT min(ts) FROM dns_queries").fetchone()
+            row = con.execute("SELECT min(ts) FROM dns_queries WHERE source=?", (active_source,)).fetchone()
             out["tracked_from"] = row[0] if row else None
-            # Map top-client IPs to hostnames using ARGUS clients first, then stored AdGuard names.
+            # Map top-client IPs to hostnames using ARGUS clients first, then stored provider names.
             for c in out["top_clients"]:
                 if not c.get("name"):
                     row2 = con.execute(
-                        "SELECT client_name FROM dns_queries WHERE client_ip=? AND client_name<>'' LIMIT 1",
-                        (c.get("client") or "",)).fetchone()
+                        "SELECT client_name FROM dns_queries WHERE client_ip=? AND source=? AND client_name<>'' LIMIT 1",
+                        (c.get("client") or "", active_source)).fetchone()
                     if row2 and row2[0]:
                         c["name"] = row2[0]
             # Summary distinct-domain count from stored blocked queries.
-            row = con.execute("SELECT count(DISTINCT domain) FROM dns_queries WHERE verdict='blocked'").fetchone()
+            row = con.execute("SELECT count(DISTINCT domain) FROM dns_queries WHERE verdict='blocked' AND source=?", (active_source,)).fetchone()
             summary["blocked_domains"] = int(row[0] or 0)
             # Filter/reason breakdown for stored blocked queries.
             for r in con.execute(
                     "SELECT coalesce(nullif(filter_name,''), nullif(reason,''), 'Filtered') AS name, count(*) c "
-                    "FROM dns_queries WHERE verdict='blocked' AND ts BETWEEN ? AND ? "
-                    "GROUP BY name ORDER BY c DESC LIMIT 10", (from_ts, to_ts)).fetchall():
+                    "FROM dns_queries WHERE verdict='blocked' AND source=? AND ts BETWEEN ? AND ? "
+                    "GROUP BY name ORDER BY c DESC LIMIT 10", (active_source, from_ts, to_ts)).fetchall():
                 out["filters"].append({"name": r["name"], "hits": int(r["c"])})
             # Simple hourly/daily buckets for future charts and the table meta.
             bucket = 3600 if (to_ts - from_ts) <= 7 * DAY else DAY
             series = {}
             for r in con.execute(
                     "SELECT (ts / ?) * ? AS b, verdict, count(*) c FROM dns_queries "
-                    "WHERE ts BETWEEN ? AND ? GROUP BY b, verdict ORDER BY b", (bucket, bucket, from_ts, to_ts)):
+                    "WHERE source=? AND ts BETWEEN ? AND ? GROUP BY b, verdict ORDER BY b", (bucket, bucket, active_source, from_ts, to_ts)):
                 series.setdefault(int(r["b"]), {"t": int(r["b"]), "blocked": 0, "rewrite": 0})
                 if r["verdict"] in ("blocked", "rewrite"):
                     series[int(r["b"])][r["verdict"]] = int(r["c"])
             out["series"] = [series[k] for k in sorted(series)]
-            where = ["ts BETWEEN ? AND ?"]
-            args = [from_ts, to_ts]
+            where = ["source = ?", "ts BETWEEN ? AND ?"]
+            args = [active_source, from_ts, to_ts]
             if search:
                 q = "%" + str(search).strip().lower() + "%"
                 where.append("(lower(domain) LIKE ? OR client_ip LIKE ? OR lower(client_name) LIKE ? OR lower(rule_text) LIKE ?)")
