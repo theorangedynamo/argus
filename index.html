@@ -176,6 +176,11 @@
   .card.in .num { color: var(--cyan); } .card.out .num { color: var(--green); }
   .card.invalid .num { color: var(--red); } .card.iot .num { color: var(--purple); }
   .card.list .num { color: var(--orange); } .card.b .num { color: var(--cyan); }
+  .tn-cards { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tn-cards .card { min-width: 0; }
+  .tn-cards .card.list { grid-column: auto; }
+  .tn-cards .card .num { overflow-wrap: anywhere; line-height: 1.2; }
+  .tn-cards .card .foot { overflow-wrap: anywhere; }
 
   .strip { display: flex; flex-wrap: wrap; gap: 26px; padding: 9px 14px; font-size: 12.5px;
            background: var(--panel); border: 1px solid var(--line); border-radius: 5px; margin-bottom: 12px; }
@@ -462,6 +467,7 @@
   @media (max-width: 880px) {
     .wrap { padding: 12px 10px 32px; }
     .cards { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .tn-cards { grid-template-columns: repeat(2, minmax(0,1fr)); }
     .grid2, .grid3, .mapwrap, .updgrid { grid-template-columns: minmax(0, 1fr); }
     .grid2 > *, .grid3 > *, .mapwrap > * { min-width: 0; }
     .panel { min-width: 0; }
@@ -531,6 +537,24 @@
     .rule-card .rbody { grid-template-columns: 1fr; }
     .rule-card .rbody input[type=number] { max-width: none; }
     .rule-card .rchans { gap: 5px 12px; }
+  }
+  @media (max-width: 640px) {
+    #pane-tailnet thead { display: none; }
+    #pane-tailnet table, #tn-rows { display: block; width: 100%; }
+    #tn-rows tr { display: block; background: var(--panel2); border: 1px solid var(--line); border-radius: 5px; padding: 8px 10px; margin-bottom: 8px; }
+    #tn-rows tr:last-child { margin-bottom: 0; }
+    #tn-rows td { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 3px 0; border: 0; white-space: normal; text-align: right; font-size: 12.5px; }
+    #tn-rows td::before { content: attr(data-label); color: var(--label); font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px; text-align: left; flex: 0 0 78px; }
+    #tn-rows td .tv { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+    #tn-rows td:first-child { display: block; text-align: left; font-size: 13.5px; font-weight: 600; padding: 0 0 5px; margin-bottom: 4px; border-bottom: 1px solid var(--line3); }
+    #tn-rows td:first-child::before { display: none; }
+    #tn-rows td:first-child .tv { text-align: left; }
+    #tn-rows td.wrap-cell { align-items: flex-start; flex-wrap: wrap; }
+    #tn-rows td.wrap-cell .tv { text-align: right; }
+    #tn-rows td.num { padding-right: 0; }
+    #tn-rows td.empty { display: block; text-align: left; }
+    #tn-rows td.empty::before { display: none; }
+    #tn-rows .badge { margin-left: 3px; }
   }
   @media (max-width: 420px) {
     .card .num { font-size: 20px; }
@@ -1000,7 +1024,7 @@
       <div class="head"><h2>Tailnet devices</h2><span class="meta" id="tn-meta">–</span></div>
       <div class="inner">
         <div class="ubar" id="tn-empty" hidden></div>
-        <div class="cards" style="grid-template-columns:repeat(4,minmax(0,1fr))">
+        <div class="cards tn-cards">
           <div class="card b"><div class="label">Collector node</div><div class="num" id="tn-self-name" style="font-size:17px">–</div><div class="foot" id="tn-self-ip">–</div></div>
           <div class="card"><div class="label">Tailnet</div><div class="num" id="tn-tailnet" style="font-size:15px">–</div><div class="foot" id="tn-backend">–</div></div>
           <div class="card out"><div class="label">Devices online</div><div class="num" id="tn-online">–</div><div class="foot" id="tn-online-foot">–</div></div>
@@ -2359,13 +2383,13 @@ function filterTailnet() {
     } else if (!tr.available && (d.rx_bytes || d.tx_bytes)) {
       tcell = `<span class="muted" title="snapshot node counters; router stats unavailable">${esc(fmtBytes(d.tx_bytes || 0))} ↑<br>${esc(fmtBytes(d.rx_bytes || 0))} ↓</span>`;
     }
-    return `<tr><td>${name}</td><td class="mono">${ql(d.ip) || '<span class="muted">–</span>'}</td>` +
-      `<td>${esc(d.os || "–")}</td>` +
-      `<td>${d.online ? '<span class="badge ok">online</span>' : '<span class="badge dim">offline</span>'}</td>` +
-      `<td class="muted">${d.online ? "now" : esc(dateStr(d.last_seen))}</td>` +
-      `<td class="wrap-cell">${tags}${routes}${(!tags && !routes) ? '<span class="muted">–</span>' : ""}</td>` +
-      `<td class="num" style="font-size:11.5px">${tcell}</td></tr>`;
-  }).join("") || `<tr><td colspan="7" class="empty">no Tailscale devices match</td></tr>`;
+    return `<tr><td data-label="Device"><span class="tv">${name}</span></td><td class="mono" data-label="Tailnet IP"><span class="tv">${ql(d.ip) || '<span class="muted">–</span>'}</span></td>` +
+      `<td data-label="OS"><span class="tv">${esc(d.os || "–")}</span></td>` +
+      `<td data-label="Status"><span class="tv">${d.online ? '<span class="badge ok">online</span>' : '<span class="badge dim">offline</span>'}</span></td>` +
+      `<td class="muted" data-label="Last seen"><span class="tv">${d.online ? "now" : esc(dateStr(d.last_seen))}</span></td>` +
+      `<td class="wrap-cell" data-label="Tags / routes"><span class="tv">${tags}${routes}${(!tags && !routes) ? '<span class="muted">–</span>' : ""}</span></td>` +
+      `<td class="num" data-label="Traffic" style="font-size:11.5px"><span class="tv">${tcell}</span></td></tr>`;
+  }).join("") || `<tr><td colspan="7" class="empty" data-label="Devices">no Tailscale devices match</td></tr>`;
 }
 function renderTailnetTraffic(d) {
   const tr = d.traffic || {};

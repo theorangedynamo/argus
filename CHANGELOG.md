@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.14 - 2026-12-20
+
+- Tailnet summary cards use a proper 4-column desktop / 2x2 phone grid; long collector names, tailnet suffixes and IPs wrap inside their tiles instead of overflowing.
+- On phones, the Tailnet device table becomes stacked device cards with labelled rows (Tailnet IP, OS, Status, Last seen, Tags / routes, Traffic), so nothing is clipped or needs horizontal scrolling.
+- Desktop Tailnet table and cards layout unchanged.
+
 ## 1.0.13 - 2026-12-20
 
 - Pi-hole v6 is now a live DNS provider alongside AdGuard Home: Setup provider choice, read-only `/api` auth (cached session), stats, blocklists, query log, top blocked domains/clients, filter breakdown and Investigate search.
