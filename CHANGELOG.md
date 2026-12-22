@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.15 - 2026-12-21
+
+- Demo mode keeps Setup and Notify controls interactive so connection-method sections, cleanup fields, DNS provider fields and notification cards expand/collapse like the real app; writes still return 403 and are not saved.
+- Updated the demo banner to say controls are interactive for preview and changes are not saved.
+- Added the static Cloudflare Pages demo build (`tools/build_static_demo.py` + `tools/static_demo_adapter.js`) with local connection-method preview switching.
+
 ## 1.0.14 - 2026-12-20
 
 - Tailnet summary cards use a proper 4-column desktop / 2x2 phone grid; long collector names, tailnet suffixes and IPs wrap inside their tiles instead of overflowing.
