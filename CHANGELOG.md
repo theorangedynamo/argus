@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.20 - 2026-12-24
+
+- Protection MAC→hostname mapping now reads all `devices.txt` shapes (manual custom names, DHCP lease hostnames and the router's JS device list) and lets router client names win, so top devices resolve known hosts instead of showing bare MACs.
+
 ## 1.0.19 - 2026-12-24
 
 - Protection tab maps AiProtection MACs to router client names/hostnames (falling back to `devices.txt` names), showing Top devices as `Hostname · MAC` and Recent events as `Hostname MAC`.

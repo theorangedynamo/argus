@@ -1170,9 +1170,19 @@ def _router_sql(db, sql):
 
 
 def _mac_name_map():
+    """Map MAC address -> hostname/device name from devices.txt.
+
+    devices.txt contains three useful shapes: manual custom names
+    (name>MAC), DHCP lease lines (lease mac ip host ...), and the router's
+    JS device list ({ip:'...',mac:'...',name:'...'}).  AiProtection events
+    carry only the MAC, so read all three instead of showing a bare address.
+    """
     out = {}
     try:
         txt = open(DEV_PATH, errors="replace").read()
+    except Exception:
+        return out
+    try:
         _, _, custom = txt.partition("@@CUSTOM@@")
         for entry in custom.partition("@@SETTINGS@@")[0].strip().split("<"):
             bits = entry.split(">")
@@ -1180,6 +1190,24 @@ def _mac_name_map():
                 m = bits[1].strip().upper()
                 if MAC_RE.match(m):
                     out[m] = bits[0].strip()
+    except Exception:
+        pass
+    try:
+        leases, _, _ = txt.partition("@@CUSTOM@@")
+        for line in leases.splitlines():
+            parts = line.split()
+            if len(parts) >= 4 and MAC_RE.match(parts[1].strip().upper()):
+                host = parts[3].strip()
+                if host and host != "*":
+                    out.setdefault(parts[1].strip().upper(), host)
+    except Exception:
+        pass
+    try:
+        for m in re.finditer(r"\{ip:'[^']*',mac:'([^']+)',name:'([^']*)'", txt):
+            mac = m.group(1).strip().upper()
+            name = m.group(2).strip()
+            if MAC_RE.match(mac) and name and name not in ("*", "Unknown"):
+                out.setdefault(mac, name)
     except Exception:
         pass
     return out
@@ -4794,7 +4822,7 @@ def _ins_protection(con, from_ts, to_ts):
             key = (mac or "").strip().upper()
             label = (name or hostname or "").strip()
             if key and label:
-                names.setdefault(key, label)
+                names[key] = label
     except Exception:
         pass
     for r in rows:
