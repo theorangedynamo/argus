@@ -3981,6 +3981,12 @@ def collect_loop():
             pass
     _store = Store(STORE_PATH, cfg()["retention_days"])
     _store.country_hook = country_for_int
+    try:
+        # Skynet v9 reports ban counters in syslog; parse what router_events
+        # already holds so the Activity growth chart is not empty after upgrade.
+        _store.backfill_ban_counters()
+    except Exception:
+        pass
     if os.path.isdir(LISTS_DIR):
         try:
             load_matcher()

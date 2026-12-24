@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.17 - 2026-12-24
+
+- Fixed the Activity tab's Banned Set Growth chart staying empty on Skynet v9: the `[#] IPs / Ranges Banned` summary moved from Skynet's audit log to router syslog, so ARGUS now turns every syslog summary line into a ban-counter snapshot (IPs, ranges, inbound, outbound) with timestamp and dedupe.
+- Legacy ban-counter rows imported from the old audit log with epoch 0 are no longer the only data source; existing router syslog history is backfilled once at startup so the chart fills with recent days immediately.
+- Added a regression test for syslog ban-counter parsing, backfill and dedupe (suite now 21 tests).
+
 ## 1.0.16 - 2026-12-24
 
 - Weekly debug-loop fixes: DNS range/limit edge cases (explicit zero timestamps and limits), leaked DNS file handles, read-only MCP tokens no longer list write tools, strict boolean parsing for notification/MCP settings, malformed AdGuard rules guarded.

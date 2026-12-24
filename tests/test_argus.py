@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import auth  # noqa: E402
 import dns_service  # noqa: E402
-from store import day_floor  # noqa: E402
+from store import Store, day_floor  # noqa: E402
 
 
 def free_port():
@@ -166,6 +166,35 @@ class UnitHelpers(unittest.TestCase):
         self.assertEqual(ev["domain"], "example.com")
         self.assertEqual(ev["rule_text"], "")
         self.assertEqual(ev["verdict"], "allowed")
+
+    def test_router_syslog_counters_feed_ban_counters(self):
+        """Skynet v9 puts the [#] IPs/Ranges summary in syslog; it must become a
+        ban-set snapshot (epoch set, deduped) and backfill old router_events."""
+        msg = ("Skynet: [#] 50455 IPs (+0) -- 59937 Ranges Banned (+0) || "
+               "56058 Inbound -- 422 Outbound Connections Blocked! [cron: rules refresh] [5s]")
+        other = ("Skynet: [#] 51542 IPs (+0) -- 59962 Ranges Banned (+58) || "
+                 "50344 Inbound -- 422 Outbound Connections Blocked! [cli: firewall start] [15s]")
+        with tempfile.TemporaryDirectory(prefix="argus-ban-") as tmp:
+            st = Store(os.path.join(tmp, "skynet.db"), 365)
+            try:
+                # A pre-existing syslog row (ingested before the parser existed)
+                # must be picked up by the startup backfill.
+                now = 1798107940
+                st.ingest_router_events([(now - 3600, "skynet", "notice", other)], now)
+                st.con.execute("DELETE FROM ban_counters")  # simulate old data
+                st.con.commit()
+                self.assertEqual(st.backfill_ban_counters(), 1)
+                st.backfill_ban_counters()
+                st.ingest_router_events([(now, "skynet", "info", msg),
+                                         (now, "skynet", "info", msg)], now + 30)
+                rows = st.con.execute(
+                    "SELECT epoch, ips, ranges, inbound, outbound FROM ban_counters "
+                    "WHERE epoch > 0 ORDER BY epoch").fetchall()
+                self.assertEqual(len(rows), 2)
+                self.assertEqual(tuple(rows[0]), (now - 3600, 51542, 59962, 50344, 422))
+                self.assertEqual(tuple(rows[1]), (now, 50455, 59937, 56058, 422))
+            finally:
+                st.con.close()
 
     def test_dns_payload_from_zero_is_not_missing(self):
         with tempfile.TemporaryDirectory(prefix="argus-dns-payload-") as tmp:

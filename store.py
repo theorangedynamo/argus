@@ -14,8 +14,15 @@ Retention: everything older than RETENTION_DAYS (default 182 = 6 months) is prun
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import time
+
+# Skynet's per-run summary line. Skynet v9 writes it to router syslog (and to
+# the older events.log in v8); ARGUS turns every match into a ban-set snapshot:
+#   Skynet: [#] 50455 IPs (+0) -- 59937 Ranges Banned (+0) || 56058 Inbound -- ...
+BAN_COUNTER_RE = re.compile(
+    r"Skynet:\s*\[#\]\s*(\d+)\s*IPs.*?(\d+)\s*Ranges Banned.*?(\d+)\s*Inbound.*?(\d+)\s*Outbound")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
@@ -378,7 +385,6 @@ class Store:
     def sync_settings_tables(self, v, now):
         """Refresh the snapshot tables (feeds/countries/rules/IoT) and merge audit actions."""
         import hashlib as _h
-        import re as _re
         for t in ("skynet_feeds", "skynet_countries", "skynet_rules", "skynet_iot"):
             self.con.execute(f"DELETE FROM {t}")
         for f in v.get("SkynetFeeds") or []:
@@ -416,7 +422,8 @@ class Store:
                 "INSERT OR REPLACE INTO skynet_iot(ip,mac,name,state,blocked,captured_at) VALUES(?,?,?,?,?,?)",
                 (d.get("ip"), d.get("mac"), d.get("name"), d.get("state"), int(bool(d.get("blocked"))), now),
             )
-        counter_re = _re.compile(r"Skynet:\s*\[#\]\s*(\d+)\s*IPs.*?(\d+)\s*Ranges Banned.*?(\d+)\s*Inbound.*?(\d+)\s*Outbound")
+        # v8 audit rows sometimes carried the summary line; parse those too
+        # (v9 moved the summary to syslog, handled by ingest_router_events).
         for a in v.get("SkynetActions") or []:
             if not isinstance(a, dict):
                 continue
@@ -429,7 +436,7 @@ class Store:
                 (fp, int(a.get("epoch") or 0), a.get("time"), a.get("origin"), a.get("result"), a.get("area"),
                  a.get("operation"), a.get("target"), a.get("entries"), a.get("detail"), a.get("transaction"), now),
             )
-            m = counter_re.search(str(a.get("entries") or ""))
+            m = BAN_COUNTER_RE.search(str(a.get("entries") or ""))
             if m:
                 self.con.execute(
                     "INSERT OR IGNORE INTO ban_counters(fingerprint,epoch,time,ips,ranges,inbound,outbound,text) "
@@ -490,15 +497,68 @@ class Store:
         self.con.commit()
         return new
 
+    def _insert_ban_counter(self, epoch, time_text, match, text, fp):
+        """Store one ban-set snapshot parsed from a Skynet summary line.
+
+        Returns True when a new row was written; the fingerprint makes repeats
+        (the same syslog line re-read from a rotated log) a no-op.
+        """
+        cur = self.con.execute(
+            "INSERT OR IGNORE INTO ban_counters(fingerprint,epoch,time,ips,ranges,inbound,outbound,text) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (fp, int(epoch), time_text, int(match.group(1)), int(match.group(2)),
+             int(match.group(3)), int(match.group(4)), text[:300]),
+        )
+        return bool(cur.rowcount)
+
     def ingest_router_events(self, rows, now):
+        """Store router syslog rows; Skynet summary lines also feed ban_counters.
+
+        Skynet v9 reports its IPs/Ranges/Inbound/Outbound counters in syslog only
+        (the audit log stopped carrying them), so this is the live source for the
+        Activity tab's Banned Set Growth chart.
+        """
         n = 0
+        counters = 0
         for ts, cat, sev, msg in rows:
             fp = hashlib.sha1(("%s|%s" % (ts, msg)).encode("utf-8", "replace")).hexdigest()
             cur = self.con.execute(
                 "INSERT OR IGNORE INTO router_events(fp,ts,category,severity,message,captured_at) VALUES(?,?,?,?,?,?)",
                 (fp, int(ts), cat, sev, msg, int(now)))
             n += cur.rowcount or 0
+            if "Ranges Banned" in msg:
+                counters += self._record_syslog_ban_counter(ts, msg)
         self.con.commit()
+        if counters:
+            self.set_meta("ban_counters_source", "syslog")
+        return n
+
+    def _record_syslog_ban_counter(self, ts, msg):
+        """Parse one syslog line into ban_counters; later duplicates of the same
+        timestamp+message are ignored by fingerprint."""
+        m = BAN_COUNTER_RE.search(msg or "")
+        if not m:
+            return 0
+        try:
+            time_text = time.strftime("%Y-%m-%d %H:%M:%S %z", time.localtime(int(ts)))
+        except Exception:
+            time_text = str(ts)
+        fp = hashlib.sha1(("rc|%s|%s" % (int(ts), msg)).encode("utf-8", "replace")).hexdigest()
+        return 1 if self._insert_ban_counter(ts, time_text, m, msg, fp) else 0
+
+    def backfill_ban_counters(self):
+        """One-time idempotent fill of ban_counters from router_events.
+
+        router_events already holds Skynet summary lines from before this parser
+        existed; re-reading them gives the chart its recent history right away.
+        Run once at collector startup; fingerprints prevent duplicate rows.
+        """
+        n = 0
+        for ts, msg in self.con.execute(
+                "SELECT ts, message FROM router_events WHERE message LIKE '%Ranges Banned%' ORDER BY ts"):
+            n += self._record_syslog_ban_counter(ts, msg)
+        if n:
+            self.con.commit()
         return n
 
     # --- retention ---
