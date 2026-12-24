@@ -2314,11 +2314,19 @@ function renderProtection(d) {
   if (pts.length) drawChart("prot-chart", pts, [["count", COL.orange, "AiProtection events"]], d.series_bucket, fmt, null);
   else $("prot-chart").innerHTML = "";
   barList($("prot-domains"), d.top_domains || [], "dst", "count");
-  barList($("prot-devices"), d.top_devices || [], "device", "count");
+  const protDevices = (d.top_devices || []).map(r => {
+    const mac = (r.mac || "").trim().toUpperCase();
+    const host = (r.hostname || (r.device && String(r.device).toUpperCase() !== mac ? r.device : "") || "").trim();
+    return {...r, label: host && mac ? `${host} · ${mac}` : (host || mac || r.device || "–")};
+  });
+  barList($("prot-devices"), protDevices, "label", "count");
   $("prot-rows").innerHTML = (d.events || []).map(e => {
     const b = e.type === 1 ? "bad" : (e.type === 2 ? "warn" : "rule");
+    const mac = (e.mac || "").trim().toUpperCase();
+    const host = (e.hostname || (e.device && String(e.device).toUpperCase() !== mac ? e.device : "") || "").trim();
+    const devCell = host && mac ? `${esc(host)} <span class="muted mono">${esc(mac)}</span>` : esc(host || mac || e.device || "–");
     return `<tr><td class="muted">${esc(dateStr(e.ts))}</td><td><span class="badge ${b}">${esc(e.type_name || e.type)}</span></td>` +
-      `<td>${esc(e.device || "–")}</td><td>${ql(e.dst) || '<span class="muted">–</span>'}</td>` +
+      `<td>${devCell || "–"}</td><td>${ql(e.dst) || '<span class="muted">–</span>'}</td>` +
       `<td>${e.severity ? `<span class="badge ${e.severity === "H" ? "bad" : (e.severity === "M" ? "warn" : "dim")}">${esc(e.severity)}</span>` : '<span class="muted">–</span>'}</td></tr>`;
   }).join("") || `<tr><td colspan="5" class="empty">no events in this window</td></tr>`;
   renderPosture(d.posture);

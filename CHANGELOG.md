@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.19 - 2026-12-24
+
+- Protection tab maps AiProtection MACs to router client names/hostnames (falling back to `devices.txt` names), showing Top devices as `Hostname · MAC` and Recent events as `Hostname MAC`.
+- Added regression test for MAC→hostname mapping (suite now 22 tests).
+
 ## 1.0.18 - 2026-12-24
 
 - Overview traffic chart: the "hide list noise" checkbox is now labelled "Hide Firewall / List drops" with a tooltip explaining that it removes the Firewall / List drops series so inbound, outbound, invalid and IoT traffic are easier to see (totals and tables unchanged).

@@ -250,6 +250,16 @@ class DemoHttpTests(unittest.TestCase):
         self.assertEqual(inv.get("kind"), "text")
         self.assertIn("tailnet_devices", inv)
 
+    def test_protection_maps_mac_to_hostname(self):
+        status, prot, _ = self.server.request("GET", "/api/insights?tab=protection&from=1&to=9999999999")
+        self.assertEqual(status, 200)
+        top = prot.get("top_devices") or []
+        self.assertTrue(top, "demo protection data should have top devices")
+        self.assertTrue(any(row.get("mac") and row.get("hostname") for row in top))
+        events = prot.get("events") or []
+        self.assertTrue(events)
+        self.assertTrue(any(row.get("mac") and row.get("hostname") for row in events))
+
     def test_demo_writes_are_rejected(self):
         status, _, _ = self.server.request("POST", "/api/config", {"connection_mode": "push"})
         self.assertEqual(status, 403)

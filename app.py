@@ -4787,9 +4787,22 @@ def _ins_protection(con, from_ts, to_ts):
         "SELECT ts, type, mac, src, dst, cat_id, severity, dir, eid FROM aiprot_events "
         "WHERE ts >= ? AND ts < ? ORDER BY ts DESC LIMIT 500", (from_ts, to_ts))]
     names = _mac_name_map()
+    # Router client names/hostnames are the usual source for AiProtection MACs;
+    # merge them so a reader sees which host owns each MAC, not a bare address.
+    try:
+        for mac, name, hostname in con.execute("SELECT mac, name, hostname FROM router_clients"):
+            key = (mac or "").strip().upper()
+            label = (name or hostname or "").strip()
+            if key and label:
+                names.setdefault(key, label)
+    except Exception:
+        pass
     for r in rows:
         r["type_name"] = AI_TYPES.get(int(r.get("type") or 0), "AiProtection")
-        r["device"] = names.get((r.get("mac") or "").upper()) or r.get("mac") or ""
+        mac = (r.get("mac") or "").strip().upper()
+        hostname = names.get(mac, "")
+        r["hostname"] = hostname
+        r["device"] = hostname or r.get("mac") or ""
     summary = {str(t): {"type": t, "name": AI_TYPES[t], "count": 0} for t in AI_TYPES}
     for t, c in con.execute("SELECT type, count(*) FROM aiprot_events WHERE ts >= ? AND ts < ? GROUP BY type", (from_ts, to_ts)):
         if str(t) in summary:
@@ -4798,8 +4811,13 @@ def _ins_protection(con, from_ts, to_ts):
             summary[str(t)] = {"type": t, "name": AI_TYPES.get(int(t), "Other"), "count": int(c)}
     top_dst = [{"dst": d, "count": int(c)} for d, c in con.execute(
         "SELECT dst, count(*) c FROM aiprot_events WHERE ts >= ? AND ts < ? AND dst != '' GROUP BY dst ORDER BY c DESC LIMIT 12", (from_ts, to_ts))]
-    top_dev = [{"mac": m, "device": names.get((m or "").upper()) or m, "count": int(c)} for m, c in con.execute(
-        "SELECT mac, count(*) c FROM aiprot_events WHERE ts >= ? AND ts < ? AND mac != '' GROUP BY mac ORDER BY c DESC LIMIT 12", (from_ts, to_ts))]
+    top_dev = []
+    for m, c in con.execute(
+            "SELECT mac, count(*) c FROM aiprot_events WHERE ts >= ? AND ts < ? AND mac != '' GROUP BY mac ORDER BY c DESC LIMIT 12",
+            (from_ts, to_ts)):
+        mac = (m or "").strip().upper()
+        hostname = names.get(mac, "")
+        top_dev.append({"mac": m, "hostname": hostname, "device": hostname or m, "count": int(c)})
     cov = con.execute("SELECT min(ts), max(ts), count(*) FROM aiprot_events").fetchone()
     bucket = 3600 if (to_ts - from_ts) <= 2 * DAY else DAY
     series = [{"t": t, "count": int(c)} for t, c in con.execute(
