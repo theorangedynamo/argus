@@ -1,0 +1,277 @@
+"""ARGUS test suite (stdlib unittest only).
+
+Run from the repo root:
+    python3 -m unittest discover -s tests -v
+
+The HTTP tests start an isolated ARGUS server against a temporary synthetic
+data directory. They never touch production data, a real router, DNS, or secrets.
+"""
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+import auth  # noqa: E402
+import dns_service  # noqa: E402
+from store import day_floor  # noqa: E402
+
+
+def free_port():
+    sock = socket.socket()
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    sock.close()
+    return port
+
+
+class ArgusServer:
+    """Run app.py against fresh synthetic data for the lifetime of a test class."""
+
+    def __init__(self, demo=False):
+        self.tmp = tempfile.TemporaryDirectory(prefix="argus-test-")
+        self.data = Path(self.tmp.name) / "data"
+        self.data.mkdir()
+        subprocess.run([sys.executable, str(ROOT / "tools" / "build_demo_data.py"),
+                        "--out", str(self.data)], check=True, cwd=str(ROOT),
+                       stdout=subprocess.DEVNULL)
+        cfg_path = self.data / "config.json"
+        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
+        cfg.update({"router_host": "127.0.0.1", "ssh_user": "test",
+                    "ssh_key": "/nonexistent/argus-test-key",
+                    "pull_interval": 86400, "lists_interval": 86400,
+                    "shodan_enabled": False, "update_check": False,
+                    "auto_cleanup": False})
+        cfg_path.write_text(json.dumps(cfg, indent=1), encoding="utf-8")
+        self.demo = demo
+        self.port = free_port()
+        env = os.environ.copy()
+        env.update({"DATA": str(self.data), "HOME": self.tmp.name,
+                    "PORT": str(self.port), "ARGUS_DEBUG": "1",
+                    "ARGUS_UPDATE_CHECK": "0",
+                    "ARGUS_ALLOWED_HOSTS": "127.0.0.1,localhost",
+                    "ROUTER_HOST": "127.0.0.1", "SSH_KEY": "/nonexistent/argus-test-key",
+                    "PULL_INTERVAL": "86400", "LISTS_INTERVAL": "86400"})
+        if demo:
+            env["ARGUS_DEMO"] = "1"
+        else:
+            env.pop("ARGUS_DEMO", None)
+        self.proc = subprocess.Popen([sys.executable, str(ROOT / "app.py")],
+                                     cwd=str(ROOT), env=env,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.base = f"http://127.0.0.1:{self.port}"
+        deadline = time.time() + 25
+        last = None
+        while time.time() < deadline:
+            try:
+                status, _, _ = self.request("GET", "/healthz")
+                if status == 200:
+                    return
+            except Exception as exc:
+                last = exc
+            time.sleep(0.2)
+        self.close()
+        raise RuntimeError(f"test ARGUS server did not start: {last}")
+
+    def request(self, method, path, body=None, headers=None):
+        data = None
+        req_headers = {"Accept": "application/json"}
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            req_headers["Content-Type"] = "application/json"
+        if headers:
+            req_headers.update(headers)
+        req = urllib.request.Request(self.base + path, method=method, data=data, headers=req_headers)
+        try:
+            with urllib.request.urlopen(req, timeout=15) as response:
+                raw = response.read().decode("utf-8", "replace")
+                try:
+                    parsed = json.loads(raw)
+                except Exception:
+                    parsed = raw
+                return response.status, parsed, response.headers
+        except urllib.error.HTTPError as error:
+            try:
+                raw = error.read().decode("utf-8", "replace")
+            finally:
+                error.close()
+            try:
+                parsed = json.loads(raw)
+            except Exception:
+                parsed = raw
+            return error.code, parsed, error.headers
+
+    def close(self):
+        try:
+            self.proc.terminate()
+            self.proc.wait(timeout=8)
+        except Exception:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
+        self.tmp.cleanup()
+
+
+class UnitHelpers(unittest.TestCase):
+    def test_dns_summary_counts(self):
+        summary = dns_service._summary_from_stats({
+            "num_dns_queries": 200, "num_blocked_filtering": 25,
+            "top_blocked_domains": [{"ads.example": 5}, {"tracker.example": 3}],
+            "top_queried_domains": [{"portal.example": 10}],
+            "top_clients": [{"192.168.50.10": 7}],
+        })
+        self.assertEqual(summary["queries"], 200)
+        self.assertEqual(summary["blocked"], 25)
+        self.assertEqual(summary["block_rate"], 12.5)
+        self.assertEqual(summary["top_blocked"][0]["domain"], "ads.example")
+
+    def test_day_floor(self):
+        self.assertEqual(day_floor(1700000000) % 86400, 0)
+        self.assertLessEqual(day_floor(1700000000), 1700000000)
+
+    def test_auth_roundtrip_and_sessions(self):
+        with tempfile.TemporaryDirectory(prefix="argus-auth-") as tmp:
+            password = "Correct-Horse-Battery-42!"
+            cfg, err = auth.enable(tmp, "admin", password, password)
+            self.assertIsNone(err)
+            self.assertTrue(auth.is_enabled(tmp))
+            self.assertTrue(auth.authenticate(tmp, "admin", password))
+            self.assertFalse(auth.authenticate(tmp, "admin", "wrong-password"))
+            session = auth.make_session(tmp, now=1000)
+            self.assertTrue(auth.verify_session(tmp, session, now=1001))
+            self.assertFalse(auth.verify_session(tmp, session + "x", now=1001))
+            self.assertFalse(auth.verify_session(tmp, session, now=1000 + auth.SESSION_TTL + 1))
+            disabled, err = auth.disable(tmp, password)
+            self.assertIsNone(err)
+            self.assertTrue(disabled)
+            self.assertFalse(auth.is_enabled(tmp))
+
+
+class DemoHttpTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ArgusServer(demo=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.close()
+
+    def test_health_and_demo_config(self):
+        status, body, _ = self.server.request("GET", "/healthz")
+        self.assertEqual(status, 200)
+        self.assertEqual(body, "ok")
+        status, cfg, _ = self.server.request("GET", "/api/config")
+        self.assertEqual(status, 200)
+        self.assertTrue(cfg.get("demo"))
+        expected_version = (ROOT / "VERSION").read_text(encoding="utf-8").strip()
+        self.assertEqual(cfg.get("argus_version"), expected_version)
+
+    def test_overview_insights_dns_and_investigate(self):
+        status, overview, _ = self.server.request("GET", "/api/overview?from=1&to=9999999999")
+        self.assertEqual(status, 200)
+        self.assertIn("totals", overview)
+        status, tailnet, _ = self.server.request("GET", "/api/insights?tab=tailnet")
+        self.assertEqual(status, 200)
+        self.assertTrue(tailnet.get("devices"))
+        status, dns, _ = self.server.request("GET", "/api/dns?limit=10")
+        self.assertEqual(status, 200)
+        self.assertTrue(dns.get("enabled"))
+        self.assertTrue(dns.get("recent"))
+        status, inv, _ = self.server.request("GET", "/api/investigate?q=demo")
+        self.assertEqual(status, 200)
+        self.assertEqual(inv.get("kind"), "text")
+        self.assertIn("tailnet_devices", inv)
+
+    def test_demo_writes_are_rejected(self):
+        status, _, _ = self.server.request("POST", "/api/config", {"connection_mode": "push"})
+        self.assertEqual(status, 403)
+        status, _, _ = self.server.request("POST", "/api/alerts", {"config": {}})
+        self.assertEqual(status, 403)
+        status, _, _ = self.server.request("POST", "/api/mcp/config", {"enabled": True})
+        self.assertEqual(status, 403)
+
+    def test_mcp_is_blocked_in_demo_mode(self):
+        # Demo mode rejects every write before MCP's own disabled check.
+        status, _, _ = self.server.request("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        self.assertEqual(status, 403)
+
+
+class NonDemoHttpTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ArgusServer(demo=False)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.close()
+
+    def test_config_write_roundtrip(self):
+        status, body, _ = self.server.request("POST", "/api/config", {"connection_mode": "push"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("ok"))
+        self.assertEqual(body.get("config", {}).get("connection_mode"), "push")
+        status, cfg, _ = self.server.request("GET", "/api/config")
+        self.assertEqual(status, 200)
+        self.assertEqual(cfg.get("config", {}).get("connection_mode"), "push")
+        status, body, _ = self.server.request("POST", "/api/config", {"connection_mode": "pull"})
+        self.assertEqual(status, 200)
+        self.assertEqual(body.get("config", {}).get("connection_mode"), "pull")
+
+    def test_mcp_token_lifecycle_and_read_scope(self):
+        status, body, _ = self.server.request("POST", "/api/mcp/config", {"enabled": True})
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("ok"))
+        status, created, _ = self.server.request("POST", "/api/mcp/tokens",
+                                                 {"label": "unit-test", "scope": "read"})
+        self.assertEqual(status, 200)
+        token = created.get("token")
+        self.assertTrue(token.startswith("argus_mcp_"))
+        token_id = created.get("token_info", {}).get("id")
+        headers = {"Authorization": "Bearer " + token,
+                   "Accept": "application/json, text/event-stream"}
+
+        status, payload, _ = self.server.request("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, headers)
+        self.assertEqual(status, 200)
+        names = [t.get("name") for t in payload.get("result", {}).get("tools", [])]
+        self.assertIn("argus_status", names)
+
+        status, payload, _ = self.server.request("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": "argus_status", "arguments": {}}}, headers)
+        self.assertEqual(status, 200)
+        self.assertNotIn("error", payload)
+
+        # A read-only token must be rejected on a write tool.
+        status, payload, _ = self.server.request("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "argus_ack_alert", "arguments": {"alert_id": "x", "ack": True}}}, headers)
+        self.assertEqual(status, 200)
+        self.assertIn("error", payload)
+
+        status, body, _ = self.server.request("POST", "/api/mcp/tokens/revoke", {"id": token_id})
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("ok"))
+        status, _, _ = self.server.request("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}}, headers)
+        self.assertEqual(status, 401)
+
+        status, body, _ = self.server.request("POST", "/api/mcp/config", {"enabled": False})
+        self.assertEqual(status, 200)
+        status, _, _ = self.server.request("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}})
+        self.assertEqual(status, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

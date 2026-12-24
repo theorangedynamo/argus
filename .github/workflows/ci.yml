@@ -38,3 +38,13 @@ jobs:
               Path(f"inline_{i}.js").write_text(m.group(1), encoding="utf-8")
           PY
           for f in inline_*.js; do node --check "$f"; done
+
+      - name: Unit and HTTP tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Build static demo
+        run: |
+          python3 tools/build_static_demo.py --out demo-static
+          test -f demo-static/index.html
+          test -f demo-static/demo-static.js
+          test -f demo-static/data/overview.json
