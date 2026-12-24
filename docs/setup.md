@@ -559,3 +559,16 @@ Debug mode logs full tracebacks and returns stack traces in API errors. Leave it
 - ARGUS rejects foreign `Host` headers (DNS rebinding) and cross-site browser writes (all API POSTs require same-origin `application/json`); it also sends CSP, frame-denial and nosniff headers. If you reach it by a custom hostname, add it to `ARGUS_ALLOWED_HOSTS`.
 - Back up `data/` and keep the backup private; it contains local network and block history.
 - The only outbound requests are optional: ipdeny country zones, Skynet, TAILMON, Asuswrt-Merlin stable and AdGuard Home update checks, ARGUS release check, Shodan InternetDB when enabled, Tailscale status reads on the router, and notifications through channels you enable. Configure only notification destinations you trust; anyone who can change Notify settings can send alert content there.
+
+## CrowdSec LAPI integration (optional, read-only)
+
+ARGUS can display the active decisions from an existing CrowdSec Local API. It only reads `GET /v1/decisions` with a bouncer API key and never creates decisions, calls bouncers or changes router/firewall rules.
+
+1. Create a dedicated read-only bouncer key on the CrowdSec host:
+   ```sh
+   cscli bouncers add argus-readonly
+   ```
+2. In ARGUS open **Setup → CrowdSec LAPI**, enter the LAPI URL (for example `http://192.168.1.20:8080`) and the bouncer key, then **Test connection** and **Save CrowdSec settings**.
+3. The key is write-only in the UI and stored in `data/crowdsec.json` (mode `600`). Leave the key blank later to keep the saved one.
+
+The active decisions appear on the **Protection** tab and in **Investigate**; MCP clients can read them with `argus_crowdsec_summary` and `argus_list_crowdsec_decisions`.

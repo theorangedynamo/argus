@@ -463,6 +463,27 @@ def build(out):
         ],
         "health": [],
     }
+    cs_decisions = [
+        {"id": 1, "uuid": "demo-cs-1", "origin": "crowdsecurity/http-probing", "type": "ban",
+         "scope": "Ip", "value": "203.0.113.10", "duration": "4h", "until": "4h",
+         "until_ts": NOW + 4 * 3600, "scenario": "crowdsecurity/http-probing", "simulated": False, "active": True},
+        {"id": 2, "uuid": "demo-cs-2", "origin": "crowdsecurity/http-bad-user-agent", "type": "ban",
+         "scope": "Range", "value": "198.51.100.64/26", "duration": "24h", "until": "24h",
+         "until_ts": NOW + 24 * 3600, "scenario": "crowdsecurity/http-bad-user-agent", "simulated": False, "active": True},
+        {"id": 3, "uuid": "demo-cs-3", "origin": "crowdsecurity/http-crawl-non_statics", "type": "captcha",
+         "scope": "Ip", "value": "192.0.2.55", "duration": "1h", "until": "1h",
+         "until_ts": NOW + 3600, "scenario": "crowdsecurity/http-crawl-non_statics", "simulated": True, "active": True},
+    ]
+    cs_summary = {"total": 3, "ips": 2, "ranges": 1, "simulated": 1,
+                  "by_type": [{"name": "ban", "count": 2}, {"name": "captcha", "count": 1}],
+                  "by_scope": [{"name": "Ip", "count": 2}, {"name": "Range", "count": 1}],
+                  "top_scenarios": [{"name": "crowdsecurity/http-probing", "count": 1},
+                                    {"name": "crowdsecurity/http-bad-user-agent", "count": 1},
+                                    {"name": "crowdsecurity/http-crawl-non_statics", "count": 1}]}
+    wjson("crowdsec.json", {"enabled": True, "url": "https://crowdsec.example", "api_key": "demo-crowdsec-key",
+                            "poll_interval": 60})
+    wjson("crowdsec_cache.json", {"version": 1, "status": {"last_poll": NOW, "last_ok": NOW, "last_error": "", "count": 3},
+                                  "summary": cs_summary, "decisions": cs_decisions, "updated_at": NOW})
     wjson("tailscale.json", tailnet)
     wjson("tailnet_router.json", tailnet)
 

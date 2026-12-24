@@ -10,7 +10,7 @@
   "use strict";
 
   const nativeFetch = window.fetch.bind(window);
-  const DATA_FILES = ["meta", "overview", "insights", "dns", "config", "alerts", "mcp",
+  const DATA_FILES = ["meta", "overview", "insights", "dns", "crowdsec", "config", "alerts", "mcp",
     "auth", "investigate_entities", "raw"];
   const loaded = (async () => {
     const responses = await Promise.all(DATA_FILES.map(name =>
@@ -169,7 +169,7 @@
     const out = {
       q: text, now: now, kind: "text", limits: {},
       aiprotection: [], apps: [], rules: [], clients: [], iot: [],
-      router_events: [], ai_domains: [], tailnet_devices: [], dns: []
+      router_events: [], ai_domains: [], tailnet_devices: [], dns: [], crowdsec: []
     };
     if (!term) return out;
 
@@ -237,6 +237,9 @@
         reason: row.reason, filter_name: row.filter_name, rule_text: row.rule_text,
         answer: row.answer, upstream: row.upstream
       }));
+    out.crowdsec = ((data.crowdsec && data.crowdsec.decisions) || []).filter(row =>
+      [row.value, row.scenario, row.origin, row.type, row.scope].map(lower).join(" ").indexOf(term) !== -1
+    ).slice(0, 30);
     return out;
   }
 
@@ -313,6 +316,7 @@
         return json(200, clone(payload));
       }
       case "/api/dns": return json(200, buildDnsPayload(data, params));
+      case "/api/crowdsec": return json(200, clone(data.crowdsec || {}));
       case "/api/investigate": {
         const result = investigatePayload(data, qsParam(params, "q", ""));
         return json(result && result.error ? 400 : 200, result);

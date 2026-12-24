@@ -236,3 +236,7 @@ The project background and credits:
 - Tabs wrap on narrow screens; the header collapses into a compact layout.
 - All controls have visible labels or accessible names; charts include text summaries in their cards/tables.
 - The theme choice is stored in browser local storage (`argus-theme`).
+
+## CrowdSec decisions
+
+When CrowdSec is configured in Setup, the **Protection** tab shows active decisions (value, scope, type, scenario, origin and expiry) and **Investigate** includes matching decisions for IPs and text. ARGUS is read-only: CrowdSec and its bouncers remain the only enforcement path.

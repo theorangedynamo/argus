@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.21 - 2026-12-24
+
+- Optional read-only CrowdSec LAPI integration (`crowdsec_service.py`): Setup panel, active decisions on Protection, Investigate correlation, MCP read tools (`argus_crowdsec_summary`, `argus_list_crowdsec_decisions`).
+- ARGUS never creates CrowdSec decisions, calls bouncers or changes firewall/router rules; bouncer API key is write-only and stored mode `600`.
+- Added tests (now 25) and demo/static-demo CrowdSec decisions; docs updated.
+
 ## 1.0.20 - 2026-12-24
 
 - Protection MAC→hostname mapping now reads all `devices.txt` shapes (manual custom names, DHCP lease hostnames and the router's JS device list) and lets router client names win, so top devices resolve known hosts instead of showing bare MACs.

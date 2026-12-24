@@ -935,6 +935,19 @@
         <div class="scroll" style="max-height:340px"><table><thead><tr><th>time</th><th>type</th><th>device</th><th>target</th><th>severity</th></tr></thead><tbody id="prot-rows"></tbody></table></div>
       </div>
     </div>
+    <div class="panel" id="panel-crowdsec-prot">
+      <div class="head"><h2>CrowdSec decisions</h2><span class="meta" id="cs-meta">–</span></div>
+      <div class="inner">
+        <div class="cards" style="grid-template-columns:repeat(4,minmax(0,1fr))" id="cs-cards"></div>
+        <div class="grid2" style="margin-top:10px">
+          <div><div class="ticker">Top CrowdSec scenarios</div><div class="bars" id="cs-scenarios"></div></div>
+          <div><div class="ticker">CrowdSec status</div><div class="about" id="cs-status" style="font-size:12px"></div></div>
+        </div>
+        <div class="ticker" style="margin-top:12px">Active decisions</div>
+        <div class="scroll" style="max-height:300px"><table><thead><tr><th>value</th><th>scope</th><th>type</th><th>scenario</th><th>origin</th><th>expires</th><th>sim</th></tr></thead><tbody id="cs-rows"></tbody></table></div>
+        <div class="ticker" id="cs-note" style="margin-top:10px"></div>
+      </div>
+    </div>
     <div class="panel">
       <div class="head"><h2>Router security posture</h2><span class="meta" id="post-meta">–</span></div>
       <div class="inner"><div class="postgrid" id="post-body"></div><div class="ticker" id="post-note" style="margin-top:10px"></div></div>
@@ -1062,6 +1075,7 @@
             <option value="">All result types</option>
             <option value="skynet">Skynet</option>
             <option value="dns">DNS blocks</option>
+            <option value="crowdsec">CrowdSec decisions</option>
             <option value="aiprotection">AiProtection</option>
             <option value="clients">Clients</option>
             <option value="iot">IoT</option>
@@ -1204,6 +1218,31 @@
           <button class="btn primary" id="dns-save-btn" type="button">Save DNS settings</button>
         </div>
         <div class="setup-result" id="dns-result"></div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-crowdsec">
+      <div class="head"><h2>CrowdSec LAPI — read-only decisions</h2><span class="meta" id="cs-state">not configured</span></div>
+      <div class="inner">
+        <div class="ticker" style="margin:0 0 10px">ARGUS reads active CrowdSec decisions from the LAPI using a bouncer API key. It never creates decisions, calls bouncers or changes firewall/router rules. Keep the LAPI on your LAN or private tailnet.</div>
+        <div class="setup-grid">
+          <div class="fld"><label for="cs-url">CrowdSec LAPI URL</label>
+            <input id="cs-url" type="text" placeholder="http://192.168.1.20:8080" autocomplete="off">
+            <div class="hint">Base URL of the CrowdSec Local API (usually port 8080).</div></div>
+          <div class="fld"><label for="cs-key">Bouncer API key</label>
+            <input id="cs-key" type="password" placeholder="not set" autocomplete="new-password">
+            <div class="hint">Write-only: create it with <span class="mono">cscli bouncers add argus-readonly</span>; leave blank to keep the saved key.</div></div>
+          <div class="fld"><label for="cs-poll">Poll interval (seconds)</label>
+            <input id="cs-poll" type="number" min="15" max="3600" placeholder="60">
+            <div class="hint">How often ARGUS refreshes the active decisions (15–3600 s).</div></div>
+          <div class="fld"><label for="cs-enabled">State</label>
+            <label class="chkline"><input id="cs-enabled" type="checkbox"> Enable CrowdSec decision polling</label></div>
+        </div>
+        <div class="setup-actions">
+          <button class="btn" id="cs-test-btn" type="button">Test connection</button>
+          <button class="btn primary" id="cs-save-btn" type="button">Save CrowdSec settings</button>
+        </div>
+        <div class="setup-result" id="cs-result"></div>
       </div>
     </div>
 
@@ -1631,6 +1670,10 @@ instead of days and shown from any device on your LAN or tailnet.</p>
             <tr>
               <td><b><a href="https://adguard.com/adguard-home/overview.html" target="_blank" rel="noopener noreferrer">AdGuard Home</a></b> — DNS filtering resolver. ARGUS polls its query log and statistics read-only. <b>Pi-hole</b> v6 is also supported through its read-only API; Diversion is a planned provider choice (shown as Coming soon).</td>
               <td><b>DNS tab:</b> summary of queries, blocks and block rate; top blocked domains; top clients with IP and hostname; blocked-by filter/reason breakdown; recent query log with search and verdict filters; optional polling and retention; version and update status on the Update tab. ARGUS never changes filters or block rules.</td>
+            </tr>
+            <tr>
+              <td><b><a href="https://www.crowdsec.net/" target="_blank" rel="noopener noreferrer">CrowdSec</a></b> — open-source log-based detection and decision engine. ARGUS reads active decisions from its LAPI with a read-only bouncer key.</td>
+              <td><b>Protection tab:</b> active decisions, scopes, scenarios, origins and expiry, plus an Investigate section; ARGUS never creates decisions, calls bouncers or changes firewall/router rules.</td>
             </tr>
             <tr>
               <td><b>Software release feeds</b> — GitHub Releases (ARGUS, AdGuard Home), the <a href="https://www.asuswrt-merlin.net/download" target="_blank" rel="noopener noreferrer">Asuswrt-Merlin stable download list</a>, and the Skynet and TAILMON upstream version files.</td>
@@ -2537,6 +2580,7 @@ function investigateHTML(d, compact) {
     return [esc(dateStr(r.ts)), esc(dev), esc(r.domain), esc(r.qtype || ""), badge, esc(fr), esc(r.answer || "")];
   });
   const dnsSec = rows => (rows && rows.length) ? sec("DNS blocks", dnsTable(rows), "dns") : "";
+  const csSec = rows => (rows && rows.length) ? sec("CrowdSec decisions", invTable(["value", "scope", "type", "scenario", "origin", "expires"], rows, r => [esc(r.value || "–"), esc(r.scope || ""), esc(r.type || "ban"), esc(r.scenario || "–"), esc(r.origin || ""), r.until_ts ? esc(dateStr(r.until_ts)) : esc(r.until || "–")]), "crowdsec") : "";
   let h = `<div class="ticker">Result for <b class="mono">${esc(d.q)}</b> · ${esc(d.kind)}</div>`;
   if (d.kind === "ip") {
     const tot = d.totals || {};
@@ -2560,12 +2604,14 @@ function investigateHTML(d, compact) {
     h += sec("Top destination ports", invTable(["port", "service", "hits"], d.ports, r => [esc(String(r.dport)), esc(SERVICES[r.dport] || ""), fmt(r.hits)]), "skynet");
     h += sec("Recent Skynet events", invTable(["time", "kind", "src", "dst", "port", "proto"], d.recent, r => [esc(dateStr(r.ts)), "k" + esc(r.kind), esc(r.src), esc(r.dst), esc(String(r.dport ?? "–")), esc(proto(r.proto))]), "skynet");
     h += dnsSec(d.dns);
+    h += csSec(d.crowdsec);
     h += sec("AiProtection hits", invTable(["time", "type", "target", "severity"], d.aiprotection, r => [esc(dateStr(r.ts)), esc(AI_NAMES[r.type] || r.type), ql(r.dst), esc(r.severity || "–")]), "aiprotection");
     h += sec("Block-list / rule matches", invTable(["kind", "action", "entry", "target"], d.rules, r => [esc(r.kind), esc(r.action), esc(r.entry), esc(r.target || "")]), "rules");
     if ((d.clients || []).length || (d.iot || []).length) h += sec("Local devices", invTable(["name", "ip", "mac", "source"], (d.clients || []).map(c => ({name: c.name, ip: c.ip, mac: c.mac, src: "clients"})).concat((d.iot || []).map(x => ({name: x.name, ip: x.ip, mac: x.mac, src: "Skynet IoT"}))), r => [esc(r.name || "–"), esc(r.ip || ""), esc(r.mac || ""), esc(r.src)]), "clients");
   } else if (d.kind === "mac") {
     h += sec("Client record", invTable(["name", "ip", "connection", "online", "first seen", "last seen"], d.clients || [], r => [esc(r.name || "–"), esc(r.ip || "–"), esc(r.conn || ""), r.online ? "yes" : "no", esc(dateStr(r.first_seen)), esc(dateStr(r.last_seen))]), "clients");
     h += dnsSec(d.dns);
+    h += csSec(d.crowdsec);
     h += sec("AiProtection blocks", invTable(["time", "type", "target", "severity"], d.aiprotection || [], r => [esc(dateStr(r.ts)), esc(AI_NAMES[r.type] || r.type), ql(r.dst), esc(r.severity || "–")]), "aiprotection");
     h += sec("Skynet events", invTable(["time", "kind", "src", "dst", "port"], d.events || [], r => [esc(dateStr(r.ts)), "k" + esc(r.kind), esc(r.src), esc(r.dst), esc(String(r.dport ?? "–"))]), "skynet");
     h += sec("Skynet IoT registry", invTable(["name", "ip", "mac", "state"], d.iot || [], r => [esc(r.name || "–"), esc(r.ip || ""), esc(r.mac || ""), esc(r.state || "")]), "iot");
@@ -2574,6 +2620,7 @@ function investigateHTML(d, compact) {
     h += sec("Blocked domains (AiProtection)", invTable(["domain", "blocks"], d.ai_domains || [], r => [ql(r.dst), fmt(r.count)]), "aiprotection");
     h += sec("AiProtection events", invTable(["time", "type", "mac", "target"], d.aiprotection || [], r => [esc(dateStr(r.ts)), esc(AI_NAMES[r.type] || r.type), esc(r.mac || ""), ql(r.dst)]), "aiprotection");
     h += dnsSec(d.dns);
+    h += csSec(d.crowdsec);
     h += sec("Apps (DPI traffic)", invTable(["app", "category", "mac", "upload", "download"], d.apps || [], r => [esc(r.app), esc(r.cat), esc(r.mac || ""), fmtBytes(r.tx), fmtBytes(r.rx)]), "apps");
     h += sec("Skynet rules / lists", invTable(["kind", "action", "entry", "target"], d.rules || [], r => [esc(r.kind), esc(r.action), esc(r.entry), esc(r.target || "")]), "rules");
     h += sec("Clients", invTable(["name", "ip", "mac", "connection"], d.clients || [], r => [esc(r.name || "–"), ql(r.ip), esc(r.mac), esc(r.conn || "")]), "clients");
@@ -3522,6 +3569,18 @@ async function loadSetup(force) {
         $("dns-enabled").checked = !!dc.enabled;
         syncDnsProviderFields();
       }
+      const csc = (setupData.crowdsec && setupData.crowdsec.config) || {};
+      if ($("cs-url")) {
+        $("cs-url").value = csc.url || "";
+        $("cs-key").value = "";
+        $("cs-key").placeholder = csc.has_api_key ? "*".repeat(20) : "not set";
+        $("cs-poll").value = csc.poll_interval ?? 60;
+        $("cs-enabled").checked = !!csc.enabled;
+        if ($("cs-state")) {
+          const cst = (setupData.crowdsec && setupData.crowdsec.status) || {};
+          $("cs-state").textContent = cst.state || "not configured";
+        }
+      }
     }
     $("cf-pushurl").placeholder = location.origin;
     applyConnMode(c.connection_mode || "pull");
@@ -3627,6 +3686,83 @@ async function dnsTestSettings() {
     const pname = $("dns-provider") && $("dns-provider").value === "pihole" ? "Pi-hole " : "AdGuard ";
     dnsSetupMsg("ok", "✓ " + esc(d.message || "Connected") + (d.version ? " · " + pname + esc(d.version) : "") + (d.ftl_version ? " · FTL " + esc(d.ftl_version) : "") + (d.queries != null ? " · " + fmt(d.queries) + " queries, " + fmt(d.blocked || 0) + " blocked" : ""));
   } catch (e) { dnsSetupMsg("err", "✗ " + esc(String(e))); }
+}
+function csSetupMsg(kind, html) {
+  const el = $("cs-result");
+  if (!el) return;
+  el.className = "setup-result " + kind;
+  el.style.display = "block";
+  el.innerHTML = html;
+}
+function csSetupForm() {
+  return {config: {
+    url: $("cs-url").value.trim(),
+    api_key: $("cs-key").value,
+    enabled: $("cs-enabled").checked,
+    poll_interval: parseInt($("cs-poll").value, 10) || 60,
+  }};
+}
+async function csSaveSettings() {
+  csSetupMsg("", "Saving…");
+  try {
+    const r = await fetch("/api/crowdsec/config", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(csSetupForm())});
+    const d = await r.json();
+    if (!d.ok) { csSetupMsg("err", "✗ " + esc(d.error || "save failed")); return; }
+    setupData = Object.assign(setupData || {}, {crowdsec: d.crowdsec});
+    $("cs-key").value = "";
+    $("cs-key").placeholder = (d.crowdsec && d.crowdsec.config && d.crowdsec.config.has_api_key) ? "*".repeat(20) : "not set";
+    if ($("cs-state")) $("cs-state").textContent = (d.crowdsec && d.crowdsec.status && d.crowdsec.status.state) || "saved";
+    csSetupMsg("ok", "✓ Saved CrowdSec settings. ARGUS polls the LAPI read-only.");
+  } catch (e) { csSetupMsg("err", "✗ " + esc(String(e))); }
+}
+async function csTestSettings() {
+  csSetupMsg("", "Testing CrowdSec LAPI…");
+  try {
+    const r = await fetch("/api/crowdsec/test", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(csSetupForm())});
+    const d = await r.json();
+    if (!d.ok) { csSetupMsg("err", "✗ " + esc(d.error || "connection failed")); return; }
+    csSetupMsg("ok", "✓ " + esc(d.message || "Connected") + (d.decisions != null ? " · " + fmt(d.decisions) + " active decision(s)" : ""));
+  } catch (e) { csSetupMsg("err", "✗ " + esc(String(e))); }
+}
+let CS_SEQ = 0;
+async function loadCrowdsec() {
+  const seq = ++CS_SEQ;
+  try {
+    const r = await fetch("/api/crowdsec?limit=200", {cache: "no-store"});
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const d = await r.json();
+    if (seq === CS_SEQ) renderCrowdsec(d);
+  } catch (e) {
+    if ($("cs-meta")) $("cs-meta").textContent = "CrowdSec unavailable";
+  }
+}
+function renderCrowdsec(d) {
+  const st = d.status || {};
+  const sum = d.summary || {};
+  const cfg = d.config || {};
+  if ($("cs-meta")) $("cs-meta").textContent = st.state === "live" ? `live · ${fmt(sum.total || 0)} active` : (st.state || "not configured") + (st.last_error ? " · " + st.last_error : "");
+  if ($("cs-cards")) {
+    const cards = [
+      ["Active decisions", sum.total || 0, "CrowdSec LAPI"],
+      ["IP decisions", sum.ips || 0, "single addresses"],
+      ["Range decisions", sum.ranges || 0, "CIDR ranges"],
+      ["Simulated", sum.simulated || 0, "not enforced"],
+    ];
+    $("cs-cards").innerHTML = cards.map(c => `<div class="card"><div class="label">${esc(c[0])}</div><div class="num">${fmt(c[1])}</div><div class="foot">${esc(c[2])}</div></div>`).join("");
+  }
+  if ($("cs-scenarios")) barList($("cs-scenarios"), sum.top_scenarios || [], "name", "count");
+  if ($("cs-status")) {
+    const lastOk = st.last_ok ? dateStr(st.last_ok) : "never";
+    const err = st.last_error ? `<br><span class="badge bad">${esc(st.last_error)}</span>` : "";
+    $("cs-status").innerHTML = `State: <span class="badge ${st.state === "live" ? "ok" : (st.state === "error" ? "bad" : "dim")}">${esc(st.state || "not configured")}</span><br>Last successful poll: ${esc(lastOk)}<br>Endpoint: <span class="mono">${esc(cfg.url || "not set")}</span>${err}`;
+  }
+  const rows = d.decisions || [];
+  $("cs-rows").innerHTML = rows.length ? rows.map(r =>
+    `<tr><td class="mono">${esc(r.value || "–")}</td><td>${esc(r.scope || "")}</td><td><span class="badge ${r.type === "ban" ? "warn" : "dim"}">${esc(r.type || "ban")}</span></td>` +
+    `<td class="wrap-cell">${esc(r.scenario || "–")}</td><td class="muted">${esc(r.origin || "–")}</td>` +
+    `<td class="muted">${r.until_ts ? esc(dateStr(r.until_ts)) : esc(r.until || "–")}</td><td>${r.simulated ? '<span class="badge dim">sim</span>' : ""}</td></tr>`
+  ).join("") : `<tr><td colspan="7" class="empty">${cfg.enabled ? "No active CrowdSec decisions returned." : "CrowdSec integration is disabled or not configured (Setup → CrowdSec)."}</td></tr>`;
+  if ($("cs-note")) $("cs-note").textContent = "Read-only decisions from CrowdSec LAPI; ARGUS never creates decisions or changes router/firewall rules.";
 }
 let MCP_STATE = null;
 function mcpMsg(kind, html) {
@@ -3764,6 +3900,7 @@ async function loadActive() {
     lastPayload = data;
     if (data.viewer) renderViewer(data.viewer);
     RENDERERS[tab](data);
+    if (tab === "protection") loadCrowdsec();
   } catch (e) {
     if (seq !== loadSeq || curTab !== tab) return;
     $("dot").className = "dot err";
@@ -3809,6 +3946,10 @@ if ($("dns-save-btn")) {
   $("dns-refresh").addEventListener("click", loadDns);
   $("dns-verdict").addEventListener("change", () => { if (curTab === "dns") loadDns(); });
   $("dns-search").addEventListener("input", () => { clearTimeout(dnsSearchTimer); dnsSearchTimer = setTimeout(() => { if (curTab === "dns") loadDns(); }, 250); });
+}
+if ($("cs-save-btn")) {
+  $("cs-save-btn").addEventListener("click", csSaveSettings);
+  $("cs-test-btn").addEventListener("click", csTestSettings);
 }
 if ($("mcp-save-btn")) {
   $("mcp-save-btn").addEventListener("click", mcpSave);

@@ -21,7 +21,7 @@ jobs:
           python-version: "3.12"
 
       - name: Python syntax check
-        run: python -m py_compile app.py auth.py store.py dns_service.py mcp_service.py tools/*.py
+        run: python -m py_compile app.py auth.py store.py dns_service.py mcp_service.py crowdsec_service.py tools/*.py
 
       - name: Set up Node
         uses: actions/setup-node@v4

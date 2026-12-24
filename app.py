@@ -44,6 +44,7 @@ import base64
 
 import auth as argus_auth
 import dns_service
+import crowdsec_service
 import mcp_service
 from store import Store, day_floor, DAY, purge_before
 
@@ -1960,6 +1961,7 @@ def config_payload():
             "status": status, "router": router, "storage": storage_info(), "push": push_info(),
             "router_history": router_history_info(), "shodan": shodan_info(), "skynet_update": skynet_update_info(), "tailmon_update": tailmon_update_info(), "merlin_update": merlin_update_info(),
             "dns": dns_service.public_state(DATA), "dns_update": dns_service.project_update_info(DATA),
+            "crowdsec": crowdsec_service.public_state(DATA),
             "argus_version": APP_VERSION, "argus_update": argus_update_info(),
             "tailnet": tailnet_summary(), "guard": tailnet_guard_info()}
 
@@ -4974,7 +4976,8 @@ def investigate(q):
             out.update({"ip": ip, "country": country_for_int(val), "totals": totals, "first": first, "last": last,
                         "ports": ports, "recent": recent, "aiprotection": ai, "rules": rules, "clients": clients,
                         "iot": iot, "filters": filters_for_int(val), "name": load_device_names().get(ip, ""),
-                        "dns": dns_service.investigate(DATA, ips=[ip], limit=50, client_names=dns_client_names())})
+                        "dns": dns_service.investigate(DATA, ips=[ip], limit=50, client_names=dns_client_names()),
+                        "crowdsec": crowdsec_service.investigate(DATA, ips=[ip])})
             tn = tailnet_for_ip(ip)
             if tn:
                 out["tailnet"] = dict(tn, found=True)
@@ -4994,7 +4997,8 @@ def investigate(q):
             iot = [dict(r) for r in con.execute("SELECT ip, mac, name, state, blocked FROM skynet_iot WHERE upper(mac) = ?", (mac,))]
             ips = [c.get("ip") for c in clients if c.get("ip")]
             out.update({"mac": mac, "clients": clients, "aiprotection": ai, "events": ev, "iot": iot,
-                        "dns": dns_service.investigate(DATA, ips=ips, limit=50, client_names=dns_client_names())})
+                        "dns": dns_service.investigate(DATA, ips=ips, limit=50, client_names=dns_client_names()),
+                        "crowdsec": crowdsec_service.investigate(DATA, ips=ips)})
         else:
             like = "%" + q + "%"
             out["kind"] = "text"
@@ -5014,6 +5018,7 @@ def investigate(q):
                 "SELECT dst, count(*) c FROM aiprot_events WHERE dst LIKE ? GROUP BY dst ORDER BY c DESC LIMIT 20", (like,))]
             out["tailnet_devices"] = tailnet_search(q)
             out["dns"] = dns_service.investigate(DATA, text=q, limit=50, client_names=dns_client_names())
+            out["crowdsec"] = crowdsec_service.investigate(DATA, text=q)
         return out
     finally:
         con.close()
@@ -5208,6 +5213,15 @@ def _mcp_tool_dns(args, token):
     out = {k: d.get(k) for k in keep if k in d}
     out["from"] = from_ts; out["to"] = to_ts; out["limit"] = limit
     return _mcp_trim(out, limit)
+
+
+def _mcp_tool_crowdsec(args, token):
+    """Read-only CrowdSec decisions/summary for AI clients; cached by the service."""
+    limit = _mcp_limit(args, 50, 200)
+    d = crowdsec_service.payload(DATA, search=_mcp_str(args, "search", maxlen=120),
+                                 scope=_mcp_str(args, "scope", maxlen=20), limit=limit)
+    keep = ("generated_at", "enabled", "config", "status", "summary", "decisions", "total", "search", "scope")
+    return _mcp_trim({k: d.get(k) for k in keep if k in d}, limit)
 
 
 def _mcp_tool_clients(args, token):
@@ -5438,6 +5452,10 @@ def _mcp_tools_defs():
                           "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "additionalProperties": False}},
         {"name": "argus_update_status", "scope": "read", "description": "Current and latest versions and update availability for ARGUS, Skynet, TAILMON, Asuswrt-Merlin and the enabled DNS source.",
          "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+        {"name": "argus_crowdsec_summary", "scope": "read", "description": "CrowdSec LAPI connection status, active decision counts and recent cached decisions.",
+         "inputSchema": {"type": "object", "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "additionalProperties": False}},
+        {"name": "argus_list_crowdsec_decisions", "scope": "read", "description": "List cached CrowdSec decisions, optionally filtered by search text or scope (Ip/Range).",
+         "inputSchema": {"type": "object", "properties": {"search": {"type": "string"}, "scope": {"type": "string", "enum": ["Ip", "Range"]}, "limit": {"type": "integer", "minimum": 1, "maximum": 200}}, "additionalProperties": False}},
         {"name": "argus_ack_alert", "scope": "write", "description": "Acknowledge or un-acknowledge an alert (reversible). Requires a read+write token.",
          "inputSchema": {"type": "object", "properties": {"alert_id": {"type": "string"}, "ack": {"type": "boolean", "default": True}},
                           "required": ["alert_id"], "additionalProperties": False}},
@@ -5462,6 +5480,7 @@ _MCP_DISPATCH = {
     "argus_investigate": _mcp_tool_investigate, "argus_list_events": _mcp_tool_events,
     "argus_dns_summary": _mcp_tool_dns, "argus_list_clients": _mcp_tool_clients,
     "argus_list_alerts": _mcp_tool_alerts, "argus_update_status": _mcp_tool_updates,
+    "argus_crowdsec_summary": _mcp_tool_crowdsec, "argus_list_crowdsec_decisions": _mcp_tool_crowdsec,
     "argus_ack_alert": _mcp_tool_ack, "argus_tag_alert": _mcp_tool_tag,
     "argus_save_investigation_note": _mcp_tool_save_note,
     "argus_list_investigation_notes": _mcp_tool_notes,
@@ -6177,6 +6196,14 @@ class Handler(BaseHTTPRequestHandler):
                     client_names=dns_client_names())).encode(), "application/json")
             except Exception as e:
                 self._send(500, json.dumps({"error": self._err(e)}).encode(), "application/json")
+        elif path == "/api/crowdsec":
+            try:
+                qs = urllib.parse.parse_qs(u.query)
+                self._send(200, json.dumps(crowdsec_service.payload(
+                    DATA, search=(qs.get("search") or [""])[0], scope=(qs.get("scope") or [""])[0],
+                    limit=int((qs.get("limit") or ["200"])[0]))).encode(), "application/json")
+            except Exception as e:
+                self._send(500, json.dumps({"error": self._err(e)}).encode(), "application/json")
         elif path == "/api/config":
             try:
                 payload = config_payload()
@@ -6464,6 +6491,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/dns/refresh":
             self._send(200, json.dumps(dns_service.poll_once(DATA, force=True)).encode(), "application/json")
             return
+        if path == "/api/crowdsec/config":
+            patchd = data.get("config") if isinstance(data.get("config"), dict) else data
+            newcfg, err = crowdsec_service.save_config(DATA, patchd)
+            if err:
+                self._send(400, json.dumps({"ok": False, "error": err}).encode(), "application/json")
+                return
+            self._send(200, json.dumps({"ok": True, "crowdsec": crowdsec_service.public_state(DATA)}).encode(), "application/json")
+            return
+        if path == "/api/crowdsec/test":
+            draft = data.get("config") if isinstance(data.get("config"), dict) else data
+            self._send(200, json.dumps(crowdsec_service.test_connection(DATA, draft)).encode(), "application/json")
+            return
+        if path == "/api/crowdsec/refresh":
+            self._send(200, json.dumps(crowdsec_service.poll_once(DATA, force=True)).encode(), "application/json")
+            return
         if path == "/api/alerts":
             patchd = data.get("config") if isinstance(data.get("config"), dict) else data
             try:
@@ -6626,6 +6668,7 @@ if __name__ == "__main__":
         threading.Thread(target=maybe_merlin_update_check, daemon=True).start()
     if not DEMO:
         threading.Thread(target=dns_service.poll_loop, args=(DATA,), daemon=True).start()
+        threading.Thread(target=crowdsec_service.poll_loop, args=(DATA,), daemon=True).start()
     if ARGUS_UPDATE_CHECK and not DEMO:
         threading.Thread(target=maybe_argus_update_check, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

@@ -119,6 +119,7 @@ def build(out_dir: Path):
         # Full DNS payload for the longest range; the adapter re-filters rows
         # client-side for the normal last-24h DNS view and searches.
         dns_payload = get_json(f"/api/dns?from={now - 365 * DAY}&to={now}&limit=500")
+        crowdsec_payload = get_json("/api/crowdsec?limit=200")
         config = get_json("/api/config")
         alerts = get_json("/api/alerts")
         mcp = get_json("/api/mcp")
@@ -193,6 +194,7 @@ def build(out_dir: Path):
         write_json(out_dir / "data" / "overview.json", overview)
         write_json(out_dir / "data" / "insights.json", insights)
         write_json(out_dir / "data" / "dns.json", dns_payload)
+        write_json(out_dir / "data" / "crowdsec.json", crowdsec_payload)
         write_json(out_dir / "data" / "config.json", config)
         write_json(out_dir / "data" / "alerts.json", alerts)
         write_json(out_dir / "data" / "mcp.json", mcp)

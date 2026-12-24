@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import auth  # noqa: E402
 import dns_service  # noqa: E402
+import crowdsec_service  # noqa: E402
 from store import Store, day_floor  # noqa: E402
 
 
@@ -215,6 +216,36 @@ class UnitHelpers(unittest.TestCase):
             self.assertEqual(len(out["recent"]), 1)
 
 
+class CrowdSecUnitTests(unittest.TestCase):
+    def test_config_blank_key_and_validation(self):
+        with tempfile.TemporaryDirectory(prefix="argus-cs-") as tmp:
+            cfg, err = crowdsec_service.save_config(tmp, {"url": "ftp://bad"})
+            self.assertIsNotNone(err)
+            cfg, err = crowdsec_service.save_config(tmp, {"url": "http://127.0.0.1:8080", "api_key": "k1", "enabled": True})
+            self.assertIsNone(err)
+            self.assertTrue(cfg["enabled"])
+            cfg, err = crowdsec_service.save_config(tmp, {"api_key": ""})
+            self.assertIsNone(err)
+            self.assertEqual(cfg["api_key"], "k1")
+            pub = crowdsec_service.public_state(tmp)
+            self.assertTrue(pub["config"]["has_api_key"])
+            self.assertNotIn("api_key", pub["config"])
+
+    def test_decision_normalization_and_filter(self):
+        now = int(time.time())
+        row = crowdsec_service._norm_decision({"value": "203.0.113.7", "scope": "Ip", "type": "ban",
+                                               "scenario": "test/scenario", "until": now + 60}, now)
+        self.assertTrue(row["active"])
+        with tempfile.TemporaryDirectory(prefix="argus-cs-") as tmp:
+            cache = {"decisions": [row, crowdsec_service._norm_decision({"value": "198.51.100.0/24", "scope": "Range", "until": now - 1}, now)]}
+            cache["decisions"] = [d for d in cache["decisions"] if d and d.get("active")]
+            cache["summary"] = crowdsec_service._summarize(cache["decisions"])
+            crowdsec_service._atomic_write(crowdsec_service._cache_path(tmp), cache)
+            payload = crowdsec_service.payload(tmp, search="scenario")
+            self.assertEqual(payload["total"], 1)
+            self.assertEqual(crowdsec_service.investigate(tmp, ips=["203.0.113.7"])[0]["value"], "203.0.113.7")
+
+
 class DemoHttpTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -249,6 +280,19 @@ class DemoHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(inv.get("kind"), "text")
         self.assertIn("tailnet_devices", inv)
+
+    def test_crowdsec_demo_payload(self):
+        status, body, _ = self.server.request("GET", "/api/crowdsec?limit=50")
+        self.assertEqual(status, 200)
+        self.assertEqual(body.get("summary", {}).get("total"), 3)
+        self.assertTrue(body.get("decisions"))
+        row = body["decisions"][0]
+        for field in ("value", "scope", "type", "scenario", "origin"):
+            self.assertIn(field, row)
+        status, cfg, _ = self.server.request("GET", "/api/config")
+        self.assertEqual(status, 200)
+        self.assertTrue(cfg.get("crowdsec", {}).get("config", {}).get("enabled"))
+        self.assertTrue(cfg.get("crowdsec", {}).get("config", {}).get("has_api_key"))
 
     def test_protection_maps_mac_to_hostname(self):
         status, prot, _ = self.server.request("GET", "/api/insights?tab=protection&from=1&to=9999999999")
@@ -411,7 +455,7 @@ class NonDemoHttpTests(unittest.TestCase):
 class ReleaseHygieneTests(unittest.TestCase):
     """Static checks that release artifacts ship every runtime module."""
 
-    MODULES = ("app.py", "auth.py", "store.py", "dns_service.py", "mcp_service.py",
+    MODULES = ("app.py", "auth.py", "store.py", "dns_service.py", "mcp_service.py", "crowdsec_service.py",
                "index.html", "login.html", "world.js", "VERSION")
 
     def test_installer_copies_and_checks_all_modules(self):
