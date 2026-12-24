@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.22 - 2026-12-24
+
+- Phase 2B: read-only `/api/crowdsec/feed` NDJSON endpoint for inbound Skynet events; BOSGAME CrowdSec bridge writes the feed to `/argus-logs/argus.log` with a custom `crowdsecurity/argus-logs` parser and `crowdsecurity/argus-inbound-repeat` scenario (no bouncer).
+- Feed starts at the current tail and advances by event id; no router/Skynet changes. Added feed test (suite now 26 tests).
+
 ## 1.0.21 - 2026-12-24
 
 - Optional read-only CrowdSec LAPI integration (`crowdsec_service.py`): Setup panel, active decisions on Protection, Investigate correlation, MCP read tools (`argus_crowdsec_summary`, `argus_list_crowdsec_decisions`).

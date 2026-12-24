@@ -317,6 +317,7 @@
       }
       case "/api/dns": return json(200, buildDnsPayload(data, params));
       case "/api/crowdsec": return json(200, clone(data.crowdsec || {}));
+      case "/api/crowdsec/feed": return new Response("", { status: 200, headers: { "Content-Type": "application/x-ndjson" } });
       case "/api/investigate": {
         const result = investigatePayload(data, qsParam(params, "q", ""));
         return json(result && result.error ? 400 : 200, result);

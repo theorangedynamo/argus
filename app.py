@@ -4940,6 +4940,51 @@ def _ins_events(con, from_ts, to_ts):
             "coverage": {"first": cov[0], "last": cov[1], "total": int(cov[2] or 0)}}
 
 
+def crowdsec_feed(since_id=0, limit=500):
+    """Read-only NDJSON feed of inbound Skynet events for the CrowdSec bridge.
+
+    Events are returned by increasing row id so the bridge only needs to keep
+    one cursor. No router/Skynet state is changed; this is purely a read view.
+    """
+    if _store is None:
+        return []
+    try:
+        since_id = max(0, int(since_id or 0))
+    except (TypeError, ValueError):
+        since_id = 0
+    try:
+        limit = max(1, min(1000, int(limit or 500)))
+    except (TypeError, ValueError):
+        limit = 500
+    con = _store.reader()
+    try:
+        rows = con.execute(
+            "SELECT id, ts, kind, src, dst, dport, proto FROM events "
+            "WHERE kind = 1 AND id > ? ORDER BY id ASC LIMIT ?", (since_id, limit)).fetchall()
+    finally:
+        con.close()
+    out = []
+    for row in rows:
+        out.append({
+            "id": row[0], "ts": row[1], "kind": row[2], "event_type": "skynet",
+            "action": "blocked", "source_ip": ip2str(row[3]), "target_ip": ip2str(row[4]),
+            "dport": row[5], "proto": row[6],
+        })
+    return out
+
+
+def crowdsec_latest_event_id():
+    """Latest inbound event row id, so a new bridge starts at the live tail."""
+    if _store is None:
+        return 0
+    con = _store.reader()
+    try:
+        row = con.execute("SELECT max(id) FROM events WHERE kind = 1").fetchone()
+        return int(row[0] or 0) if row else 0
+    finally:
+        con.close()
+
+
 def investigate(q):
     q = (q or "").strip()
     if not q:
@@ -6204,6 +6249,19 @@ class Handler(BaseHTTPRequestHandler):
                     limit=int((qs.get("limit") or ["200"])[0]))).encode(), "application/json")
             except Exception as e:
                 self._send(500, json.dumps({"error": self._err(e)}).encode(), "application/json")
+        elif path == "/api/crowdsec/feed":
+            try:
+                qs = urllib.parse.parse_qs(u.query)
+                if (qs.get("latest") or ["0"])[0] in ("1", "true", "yes"):
+                    self._send(200, json.dumps({"latest_id": crowdsec_latest_event_id()}).encode(), "application/json")
+                    return
+                since = int((qs.get("since") or ["0"])[0])
+                limit = int((qs.get("limit") or ["500"])[0])
+                lines = "".join(json.dumps(row, separators=(",", ":")) + "\n"
+                                for row in crowdsec_feed(since, limit))
+                self._send(200, lines.encode("utf-8"), "application/x-ndjson")
+            except Exception as e:
+                self._send(400, json.dumps({"error": self._err(e)}).encode(), "application/json")
         elif path == "/api/config":
             try:
                 payload = config_payload()

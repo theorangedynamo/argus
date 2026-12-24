@@ -572,3 +572,7 @@ ARGUS can display the active decisions from an existing CrowdSec Local API. It o
 3. The key is write-only in the UI and stored in `data/crowdsec.json` (mode `600`). Leave the key blank later to keep the saved one.
 
 The active decisions appear on the **Protection** tab and in **Investigate**; MCP clients can read them with `argus_crowdsec_summary` and `argus_list_crowdsec_decisions`.
+
+### Feeding ARGUS inbound events to CrowdSec (optional)
+
+ARGUS exposes a read-only NDJSON feed at `/api/crowdsec/feed?since=<id>&limit=500` (and `?latest=1` for the current tail). A small bridge on the CrowdSec host polls it and appends normalized Skynet inbound events to a log file for CrowdSec's custom parser/scenario. ARGUS never writes to CrowdSec or the router; no bouncer is required.

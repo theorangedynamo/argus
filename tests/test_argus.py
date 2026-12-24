@@ -294,6 +294,16 @@ class DemoHttpTests(unittest.TestCase):
         self.assertTrue(cfg.get("crowdsec", {}).get("config", {}).get("enabled"))
         self.assertTrue(cfg.get("crowdsec", {}).get("config", {}).get("has_api_key"))
 
+    def test_crowdsec_feed_is_ndjson(self):
+        status, body, _ = self.server.request("GET", "/api/crowdsec/feed?since=0&limit=5")
+        self.assertEqual(status, 200)
+        lines = [line for line in str(body).splitlines() if line.strip()]
+        self.assertTrue(lines, "demo feed should have inbound events")
+        row = json.loads(lines[0])
+        self.assertEqual(row.get("event_type"), "skynet")
+        self.assertEqual(row.get("kind"), 1)
+        self.assertTrue(row.get("source_ip"))
+
     def test_protection_maps_mac_to_hostname(self):
         status, prot, _ = self.server.request("GET", "/api/insights?tab=protection&from=1&to=9999999999")
         self.assertEqual(status, 200)
