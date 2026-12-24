@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.18 - 2026-12-24
+
+- Overview traffic chart: the "hide list noise" checkbox is now labelled "Hide Firewall / List drops" with a tooltip explaining that it removes the Firewall / List drops series so inbound, outbound, invalid and IoT traffic are easier to see (totals and tables unchanged).
+- Activity Banned Set Growth ticker now says counters are parsed from Skynet's log summaries (matches the v1.0.17 syslog source).
+
 ## 1.0.17 - 2026-12-24
 
 - Fixed the Activity tab's Banned Set Growth chart staying empty on Skynet v9: the `[#] IPs / Ranges Banned` summary moved from Skynet's audit log to router syslog, so ARGUS now turns every syslog summary line into a ban-counter snapshot (IPs, ranges, inbound, outbound) with timestamp and dedupe.
