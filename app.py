@@ -3203,6 +3203,22 @@ def _notify_public(cfgd=None):
     return c
 
 
+def _coerce_bool(value):
+    """Parse Boolean API input; returns True/False, or None when invalid."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if s in ("1", "true", "on", "yes"):
+            return True
+        if s in ("0", "false", "off", "no", ""):
+            return False
+        return None
+    if isinstance(value, (int, float)) and value in (0, 1):
+        return bool(value)
+    return None
+
+
 def _notify_merge(cur, patch):
     if not isinstance(patch, dict):
         return None, "bad notification config"
@@ -3214,7 +3230,10 @@ def _notify_merge(cur, patch):
             continue
         dst = cur.setdefault("channels", {}).setdefault(cid, json.loads(json.dumps(meta["defaults"])))
         if "enabled" in inc:
-            dst["enabled"] = bool(inc["enabled"])
+            enabled = _coerce_bool(inc["enabled"])
+            if enabled is None:
+                return None, "%s: enabled must be true or false" % cid
+            dst["enabled"] = enabled
         if inc.get("min_severity") in SEV_RANK:
             dst["min_severity"] = inc["min_severity"]
         for f in meta["fields"]:
@@ -3255,7 +3274,10 @@ def _notify_merge(cur, patch):
             continue
         dst = cur.setdefault("rules", {}).setdefault(rid, _rule_defaults(rd))
         if "enabled" in inc:
-            dst["enabled"] = bool(inc["enabled"])
+            enabled = _coerce_bool(inc["enabled"])
+            if enabled is None:
+                return None, "%s: enabled must be true or false" % rid
+            dst["enabled"] = enabled
         if inc.get("severity") in SEV_RANK:
             dst["severity"] = inc["severity"]
         if "cooldown_min" in inc:
@@ -3281,7 +3303,10 @@ def _notify_merge(cur, patch):
     if isinstance(q, dict):
         dst = cur.setdefault("quiet_hours", {"enabled": False, "start": "22:00", "end": "07:00"})
         if "enabled" in q:
-            dst["enabled"] = bool(q["enabled"])
+            enabled = _coerce_bool(q["enabled"])
+            if enabled is None:
+                return None, "quiet hours enabled must be true or false"
+            dst["enabled"] = enabled
         for k in ("start", "end"):
             if k in q:
                 v = str(q.get(k) or "").strip()
@@ -3292,7 +3317,10 @@ def _notify_merge(cur, patch):
     if isinstance(dg, dict):
         dst = cur.setdefault("digest", {"enabled": False, "frequency": "daily", "time": "08:00", "weekday": 0, "channels": []})
         if "enabled" in dg:
-            dst["enabled"] = bool(dg["enabled"])
+            enabled = _coerce_bool(dg["enabled"])
+            if enabled is None:
+                return None, "digest enabled must be true or false"
+            dst["enabled"] = enabled
         if dg.get("frequency") in ("daily", "weekly"):
             dst["frequency"] = dg["frequency"]
         if "time" in dg:
@@ -6351,7 +6379,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/mcp/config":
             patchd = data.get("config") if isinstance(data.get("config"), dict) else data
             try:
-                saved = mcp_service.save_config(DATA, {"enabled": bool(patchd.get("enabled"))})
+                saved = mcp_service.save_config(DATA, {"enabled": patchd.get("enabled")})
                 self._send(200, json.dumps({"ok": True, "mcp": mcp_public_state()}).encode(), "application/json")
             except Exception as e:
                 self._send(500, json.dumps({"ok": False, "error": self._err(e)}).encode(), "application/json")

@@ -158,7 +158,7 @@ if [[ "$SKIP_USER" == 0 ]]; then
 fi
 
 mkdir -p "$PREFIX" "$DATA" "$ETC"
-cp "$SRC/app.py" "$SRC/auth.py" "$SRC/store.py" "$SRC/index.html" "$SRC/login.html" "$SRC/world.js" "$SRC/VERSION" "$PREFIX/"
+cp "$SRC/app.py" "$SRC/auth.py" "$SRC/store.py" "$SRC/dns_service.py" "$SRC/mcp_service.py" "$SRC/index.html" "$SRC/login.html" "$SRC/world.js" "$SRC/VERSION" "$PREFIX/"
 rm -rf "$PREFIX/tools"
 cp -a "$SRC/tools" "$PREFIX/tools"
 chmod -R a+rX "$PREFIX"

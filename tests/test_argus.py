@@ -155,6 +155,36 @@ class UnitHelpers(unittest.TestCase):
             self.assertTrue(disabled)
             self.assertFalse(auth.is_enabled(tmp))
 
+    def test_adguard_normalize_malformed_rules(self):
+        # A provider returning a non-list `rules` value must not crash the poll.
+        ev = dns_service._normalize_query("adguard", {
+            "time": "2026-01-01T00:00:00Z",
+            "question": {"name": "Example.COM", "type": "A"},
+            "rules": {"unexpected": "shape"},
+            "reason": "NotFilteredNotFound",
+        })
+        self.assertEqual(ev["domain"], "example.com")
+        self.assertEqual(ev["rule_text"], "")
+        self.assertEqual(ev["verdict"], "allowed")
+
+    def test_dns_payload_from_zero_is_not_missing(self):
+        with tempfile.TemporaryDirectory(prefix="argus-dns-payload-") as tmp:
+            with open(os.path.join(tmp, "dns.json"), "w", encoding="utf-8") as fh:
+                json.dump({"enabled": True, "provider": "adguard", "url": "http://127.0.0.1:9"}, fh)
+            dns_service._ensure_db(tmp)
+            con = __import__("sqlite3").connect(os.path.join(tmp, "dns.db"))
+            try:
+                con.execute(
+                    "INSERT INTO dns_queries(source,ts,client_ip,domain,verdict,event_key) "
+                    "VALUES('adguard',100,'192.0.2.5','old.example','blocked','k1')")
+                con.commit()
+            finally:
+                con.close()
+            out = dns_service.payload(tmp, from_ts=0, to_ts=1000000000, limit=10)
+            self.assertEqual([r["ts"] for r in out["recent"]], [100])
+            out = dns_service.payload(tmp, from_ts=0, to_ts=1000000000, limit=0)
+            self.assertEqual(len(out["recent"]), 1)
+
 
 class DemoHttpTests(unittest.TestCase):
     @classmethod
@@ -245,6 +275,25 @@ class NonDemoHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         names = [t.get("name") for t in payload.get("result", {}).get("tools", [])]
         self.assertIn("argus_status", names)
+        # A read-only token must not be offered write tools.
+        self.assertNotIn("argus_ack_alert", names)
+        self.assertNotIn("argus_delete_investigation_note", names)
+
+        # A read+write token sees the write tools as well.
+        status, write_created, _ = self.server.request(
+            "POST", "/api/mcp/tokens", {"label": "unit-writer", "scope": "write"})
+        self.assertEqual(status, 200)
+        write_headers = {"Authorization": "Bearer " + write_created["token"],
+                         "Accept": "application/json, text/event-stream"}
+        status, payload, _ = self.server.request("POST", "/mcp", {
+            "jsonrpc": "2.0", "id": 11, "method": "tools/list", "params": {}}, write_headers)
+        self.assertEqual(status, 200)
+        write_names = [t.get("name") for t in payload.get("result", {}).get("tools", [])]
+        self.assertIn("argus_ack_alert", write_names)
+        status, body, _ = self.server.request(
+            "POST", "/api/mcp/tokens/revoke", {"id": write_created["token_info"]["id"]})
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("ok"))
 
         status, payload, _ = self.server.request("POST", "/mcp", {
             "jsonrpc": "2.0", "id": 2, "method": "tools/call",
@@ -271,6 +320,86 @@ class NonDemoHttpTests(unittest.TestCase):
         status, _, _ = self.server.request("POST", "/mcp", {
             "jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}})
         self.assertEqual(status, 404)
+
+    def test_string_booleans_are_not_truthy(self):
+        # "false" as a string must stay false for notification and MCP switches.
+        status, body, _ = self.server.request("POST", "/api/alerts", {"config": {
+            "channels": {"pushover": {"enabled": "false", "min_severity": "warning"}},
+            "rules": {"port_scan": {"enabled": "false"}},
+            "quiet_hours": {"enabled": "false"},
+            "digest": {"enabled": "false"},
+        }})
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("ok"))
+        cfg = body.get("config", {})
+        self.assertIs(cfg["channels"]["pushover"]["enabled"], False)
+        self.assertIs(cfg["rules"]["port_scan"]["enabled"], False)
+        self.assertIs(cfg["quiet_hours"]["enabled"], False)
+        self.assertIs(cfg["digest"]["enabled"], False)
+        status, body, resp = self.server.request(
+            "POST", "/api/alerts", {"config": {"channels": {"pushover": {"enabled": "maybe"}}}})
+        self.assertEqual(status, 400)
+        self.assertFalse(body.get("ok"))
+
+        status, body, _ = self.server.request("POST", "/api/mcp/config", {"enabled": "false"})
+        self.assertEqual(status, 200)
+        self.assertFalse(body.get("mcp", {}).get("enabled"))
+        status, body, _ = self.server.request("POST", "/api/mcp/config", {"enabled": "true"})
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("mcp", {}).get("enabled"))
+        status, _, _ = self.server.request("POST", "/api/mcp/config", {"enabled": False})
+        self.assertEqual(status, 200)
+
+    def test_dns_config_password_is_write_only_and_preserved(self):
+        status, body, _ = self.server.request("POST", "/api/dns/config", {"config": {
+            "provider": "adguard", "url": "http://127.0.0.1:9", "username": "admin",
+            "password": "super-secret-dns-pass", "enabled": False}})
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("ok"))
+        raw = json.dumps(body)
+        self.assertNotIn("super-secret-dns-pass", raw)
+        self.assertTrue(body["dns"]["config"]["has_password"])
+        # Blank password keeps the stored one when other fields change.
+        status, body, _ = self.server.request("POST", "/api/dns/config", {"config": {
+            "provider": "adguard", "url": "http://127.0.0.1:9", "username": "admin2",
+            "password": "", "enabled": False}})
+        self.assertEqual(status, 200)
+        self.assertTrue(body["dns"]["config"]["has_password"])
+        self.assertEqual(body["dns"]["config"]["username"], "admin2")
+        self.assertNotIn("super-secret-dns-pass", json.dumps(body))
+
+
+class ReleaseHygieneTests(unittest.TestCase):
+    """Static checks that release artifacts ship every runtime module."""
+
+    MODULES = ("app.py", "auth.py", "store.py", "dns_service.py", "mcp_service.py",
+               "index.html", "login.html", "world.js", "VERSION")
+
+    def test_installer_copies_and_checks_all_modules(self):
+        text = (ROOT / "install.sh").read_text(encoding="utf-8")
+        check_line = next((ln for ln in text.splitlines() if ln.strip().startswith("for f in ")), "")
+        cp_line = next((ln for ln in text.splitlines() if ln.strip().startswith("cp \"$SRC/app.py\"")), "")
+        for name in self.MODULES:
+            self.assertIn(name, check_line, "install.sh source check missing " + name)
+            self.assertIn(name, cp_line, "install.sh copy list missing " + name)
+
+    def test_dockerfile_and_style_doc_list_all_modules(self):
+        dockerfile = (ROOT / "docker" / "Dockerfile").read_text(encoding="utf-8")
+        copy_line = next((ln for ln in dockerfile.splitlines() if ln.startswith("COPY app.py")), "")
+        for name in self.MODULES:
+            self.assertIn(name, copy_line, "Dockerfile COPY missing " + name)
+        style = (ROOT / "docs" / "code-style.md").read_text(encoding="utf-8")
+        compile_line = next((ln for ln in style.splitlines() if "py_compile" in ln), "")
+        for name in self.MODULES:
+            if name.endswith(".py"):
+                self.assertIn(name, compile_line, "code-style py_compile missing " + name)
+
+    def test_demo_connection_mode_is_local_preview(self):
+        html = (ROOT / "index.html").read_text(encoding="utf-8")
+        start = html.index("async function saveConnMode")
+        body = html[start:start + 600]
+        self.assertIn("if (DEMO_MODE)", body)
+        self.assertLess(body.index("if (DEMO_MODE)"), body.index("fetch(\"/api/config\""))
 
 
 if __name__ == "__main__":

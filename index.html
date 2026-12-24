@@ -3213,6 +3213,14 @@ function renderPush() {
   }
 }
 async function saveConnMode(mode) {
+  if (DEMO_MODE) {
+    // Demo previews are local-only: keep the method cards interactive without
+    // posting, since the demo backend/static adapter rejects configuration writes.
+    applyConnMode(mode);
+    if (setupData && setupData.config) setupData.config.connection_mode = CONN_MODE;
+    setupMsg("ok", "Preview only — connection method changes are not saved in the demo.");
+    return;
+  }
   setupMsg("", "Switching connection method…");
   try {
     const r = await fetch("/api/config", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({connection_mode: mode})});

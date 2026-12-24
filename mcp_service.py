@@ -36,13 +36,28 @@ def load_config(data_dir):
 
 
 def save_config(data_dir, cfg):
+    """Persist the MCP enabled flag; string booleans like "false" are not truthy."""
     path = config_path(data_dir)
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump({"enabled": bool(cfg.get("enabled"))}, fh)
+        json.dump({"enabled": _bool_setting(cfg.get("enabled"))}, fh)
     os.chmod(tmp, 0o600)
     os.replace(tmp, path)
     return load_config(data_dir)
+
+
+def _bool_setting(value):
+    """Normalize booleans from JSON/API input without bool("false") == True."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "on", "yes")
+    return bool(value)
+
+
+def _has_write_scope(token):
+    scopes = [s.strip() for s in str((token or {}).get("scopes") or "").split(",")]
+    return "write" in scopes
 
 
 def ensure_tables(store_path):
@@ -248,8 +263,12 @@ def handle_rpc(payload, token, tools, dispatch, server_version="1.0.0"):
     if method == "ping":
         return {"jsonrpc": "2.0", "id": rid, "result": {}}
     if method == "tools/list":
+        # Read-only tokens only see read tools; write tools require read+write.
+        can_write = _has_write_scope(token)
         public = []
         for t in tools:
+            if t.get("scope", "read") == "write" and not can_write:
+                continue
             public.append({"name": t["name"], "description": t["description"], "inputSchema": t["inputSchema"],
                            "annotations": {"readOnlyHint": t.get("scope", "read") == "read",
                                            "destructiveHint": False, "openWorldHint": False}})
@@ -260,7 +279,7 @@ def handle_rpc(payload, token, tools, dispatch, server_version="1.0.0"):
         tdef = next((x for x in tools if x["name"] == name), None)
         if not tdef:
             return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32602, "message": "Unknown tool: " + name}}
-        if tdef.get("scope", "read") == "write" and "write" not in str(token.get("scopes") or "").split(","):
+        if tdef.get("scope", "read") == "write" and not _has_write_scope(token):
             return {"jsonrpc": "2.0", "id": rid, "error": {"code": -32003, "message": "This tool requires a read+write token"}}
         try:
             value = dispatch(name, args, token)

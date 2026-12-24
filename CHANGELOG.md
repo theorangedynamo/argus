@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.16 - 2026-12-24
+
+- Weekly debug-loop fixes: DNS range/limit edge cases (explicit zero timestamps and limits), leaked DNS file handles, read-only MCP tokens no longer list write tools, strict boolean parsing for notification/MCP settings, malformed AdGuard rules guarded.
+- Demo connection-method preview works without returning 403; static adapter parity fixes (POST parsing, DNS limit, empty investigate, IPv4 validation, `/healthz`).
+- Fixed installer copy list to include the DNS and MCP modules; updated code-style docs check; added regression tests (suite now 20 tests).
+
 ## 1.0.15 - 2026-12-21
 
 - Demo mode keeps Setup and Notify controls interactive so connection-method sections, cleanup fields, DNS provider fields and notification cards expand/collapse like the real app; writes still return 403 and are not saved.

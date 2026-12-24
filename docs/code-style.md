@@ -39,6 +39,6 @@ validate every input before use.
 ## Local checks
 
 ```sh
-python3 -m py_compile app.py auth.py store.py tools/*.py
+python3 -m py_compile app.py auth.py store.py dns_service.py mcp_service.py tools/*.py
 # extract inline scripts from index.html, then node --check each one
 ```

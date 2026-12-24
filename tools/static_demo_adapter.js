@@ -64,6 +64,12 @@
   function includesTerm(value, term) {
     return lower(value).indexOf(term) !== -1;
   }
+  function validIpv4(text) {
+    // Match Python's ipaddress.IPv4Address: four decimal octets 0-255.
+    const parts = String(text || "").split(".");
+    if (parts.length !== 4) return false;
+    return parts.every(p => /^(0|[1-9]\d{0,2})$/.test(p) && Number(p) <= 255);
+  }
 
   // DNS tab payload: filter the exported query rows the same way the Python
   // service does, while totals/top lists stay the provider's cached summary.
@@ -72,7 +78,7 @@
     const meta = data.meta || {};
     const snapshotNow = Number(meta.now) || Math.floor(Date.now() / 1000);
     const range = requestedRange(params, snapshotNow);
-    const limit = Math.max(1, Math.min(500, parseInt(params.get("limit") || "200", 10) || 200));
+    const limit = Math.max(1, Math.min(500, parseInt(params.get("limit") || "100", 10) || 100));
     const search = qsParam(params, "search", "");
     const client = qsParam(params, "client", "");
     const verdict = qsParam(params, "verdict", "");
@@ -240,7 +246,7 @@
     if (!text) return { error: "empty query" };
     const entities = data.investigate_entities || {};
     const macLike = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/.test(text);
-    const ipLike = /^(\d{1,3}\.){3}\d{1,3}$/.test(text);
+    const ipLike = validIpv4(text);
     if (ipLike || macLike) {
       const key = macLike ? text.toUpperCase() : text;
       const exact = entities[key];
@@ -269,7 +275,7 @@
       if (method === "POST" && pathname === "/api/config") {
         let body = {};
         try {
-          const raw = (init && init.body) || (input && typeof input.json === "function" ? "" : "");
+          const raw = (init && init.body) || "";
           if (typeof raw === "string" && raw) body = JSON.parse(raw);
         } catch (e) { body = {}; }
         const keys = Object.keys(body || {});
@@ -307,7 +313,10 @@
         return json(200, clone(payload));
       }
       case "/api/dns": return json(200, buildDnsPayload(data, params));
-      case "/api/investigate": return json(200, investigatePayload(data, qsParam(params, "q", "")));
+      case "/api/investigate": {
+        const result = investigatePayload(data, qsParam(params, "q", ""));
+        return json(result && result.error ? 400 : 200, result);
+      }
       case "/api/export":
         return json(403, { ok: false, error: "exports are unavailable in the static demo" });
       default:
@@ -318,7 +327,7 @@
   window.fetch = async function (input, init) {
     const rawUrl = typeof input === "string" ? input : (input && input.url) || "";
     const url = new URL(rawUrl, location.origin);
-    if (!url.pathname.startsWith("/api/")) return nativeFetch(input, init);
+    if (!url.pathname.startsWith("/api/") && url.pathname !== "/healthz") return nativeFetch(input, init);
     const method = String((init && init.method) || (input && input.method) || "GET").toUpperCase();
     const params = url.searchParams;
     // Forward the body-free request into our static handler; never hit a real API.

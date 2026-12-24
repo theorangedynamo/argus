@@ -129,7 +129,8 @@ def load_config(data_dir):
     """Load dns.json over defaults; never mutates the stored file."""
     cfg = dict(DEFAULTS)
     try:
-        saved = json.load(open(_config_path(data_dir)))
+        with open(_config_path(data_dir), encoding="utf-8") as fh:
+            saved = json.load(fh)
         if isinstance(saved, dict):
             for k in DEFAULTS:
                 if k in saved:
@@ -363,7 +364,9 @@ def _normalize_query(source, entry):
     ci = entry.get("client_info")
     if isinstance(ci, dict):
         cname = str(ci.get("name") or ci.get("who") or "").strip()
-    rules = entry.get("rules") or []
+    rules = entry.get("rules")
+    if not isinstance(rules, list):
+        rules = []
     rule_text = "; ".join(str((r or {}).get("text") or "") for r in rules if isinstance(r, dict))[:500]
     verdict = _classify(entry)
     ts = _parse_ts(entry.get("time"))
@@ -807,7 +810,8 @@ def _agh_update_path(data_dir):
 
 def read_agh_update(data_dir):
     try:
-        d = json.load(open(_agh_update_path(data_dir)))
+        with open(_agh_update_path(data_dir), encoding="utf-8") as fh:
+            d = json.load(fh)
         return d if isinstance(d, dict) else None
     except Exception:
         return None
@@ -861,7 +865,8 @@ def _pihole_update_path(data_dir):
 
 def read_pihole_update(data_dir):
     try:
-        d = json.load(open(_pihole_update_path(data_dir)))
+        with open(_pihole_update_path(data_dir), encoding="utf-8") as fh:
+            d = json.load(fh)
         return d if isinstance(d, dict) else None
     except Exception:
         return None
@@ -1046,8 +1051,8 @@ def payload(data_dir, search="", client="", verdict="", limit=100, from_ts=None,
     if not os.path.exists(_db_path(data_dir)):
         return out
     now = int(time.time())
-    to_ts = int(to_ts or now)
-    from_ts = int(from_ts or (to_ts - DAY))
+    to_ts = int(to_ts) if to_ts is not None else now
+    from_ts = int(from_ts) if from_ts is not None else (to_ts - DAY)
     active_source = str(cfg.get("provider") or "adguard").lower()
     try:
         con = sqlite3.connect(_db_path(data_dir), timeout=20)
@@ -1094,7 +1099,7 @@ def payload(data_dir, search="", client="", verdict="", limit=100, from_ts=None,
             if verdict in ("blocked", "allowed", "rewrite"):
                 where.append("verdict = ?")
                 args.append(verdict)
-            args.append(max(1, min(500, int(limit or 100))))
+            args.append(max(1, min(500, int(limit if limit is not None else 100))))
             sql = ("SELECT ts,client_ip,client_name,domain,qtype,verdict,reason,filter_name,rule_text,answer,upstream,elapsed_ms "
                    "FROM dns_queries WHERE " + " AND ".join(where) + " ORDER BY ts DESC LIMIT ?")
             out["recent"] = [dict(r) for r in con.execute(sql, args).fetchall()]
