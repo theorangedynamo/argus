@@ -7,6 +7,7 @@
 - New **CrowdSec integration setup guide** on the Setup tab (Docker stack, Caddy collection, bouncer key, machine login, blocklist mirror → Skynet) and a matching Part 4 guide on the public setup page; troubleshooting notes and docs updated.
 - Added tests for push config validation, repeat-source detection (threshold + non-global skip), alert payload shape and cooldown dedupe (suite now 29 tests).
 - Setup tab sections are collapsible (collapsed by default, click the header to expand) with an enabled (green) / not-enabled (orange) indicator dot per section.
+- Setup tab opens with the **Status** section expanded; "Configuration" is renamed **Connect ARGUS to your router**.
 
 ## 1.0.22 - 2026-12-24
 
