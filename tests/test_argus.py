@@ -9,13 +9,17 @@ data directory. They never touch production data, a real router, DNS, or secrets
 import json
 import os
 import socket
+import sqlite3
+import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -244,6 +248,107 @@ class CrowdSecUnitTests(unittest.TestCase):
             payload = crowdsec_service.payload(tmp, search="scenario")
             self.assertEqual(payload["total"], 1)
             self.assertEqual(crowdsec_service.investigate(tmp, ips=["203.0.113.7"])[0]["value"], "203.0.113.7")
+
+    def test_push_config_requires_machine_credentials(self):
+        with tempfile.TemporaryDirectory(prefix="argus-cs-") as tmp:
+            cfg, err = crowdsec_service.save_config(tmp, {"url": "http://127.0.0.1:8080", "api_key": "k1",
+                                                          "enabled": True, "push_enabled": True})
+            self.assertIsNotNone(err)
+            cfg, err = crowdsec_service.save_config(tmp, {"url": "http://127.0.0.1:8080", "api_key": "k1",
+                                                          "enabled": True, "machine_id": "argus-push",
+                                                          "machine_password": "pw", "push_enabled": True,
+                                                          "push_threshold": 30, "push_cooldown_s": 600})
+            self.assertIsNone(err)
+            self.assertTrue(cfg["push_enabled"])
+            pub = crowdsec_service.public_state(tmp)
+            self.assertTrue(pub["config"]["has_machine_password"])
+            self.assertNotIn("machine_password", pub["config"])
+            cfg, err = crowdsec_service.save_config(tmp, {"machine_password": ""})
+            self.assertIsNone(err)
+            self.assertEqual(cfg["machine_password"], "pw")
+
+    def test_repeat_sources_threshold_and_private_skip(self):
+        with tempfile.TemporaryDirectory(prefix="argus-cs-") as tmp:
+            con = sqlite3.connect(os.path.join(tmp, "skynet.db"))
+            con.execute("CREATE TABLE events (id INTEGER PRIMARY KEY, ts INTEGER, kind INTEGER, src INTEGER)")
+            public = struct.unpack("!I", socket.inet_aton("8.8.8.8"))[0]
+            lan = struct.unpack("!I", socket.inet_aton("192.168.50.50"))[0]
+            now = 1798250000
+            for i in range(31):
+                con.execute("INSERT INTO events(ts,kind,src) VALUES(?,1,?)", (now - 30 + i, public))
+            for i in range(40):
+                con.execute("INSERT INTO events(ts,kind,src) VALUES(?,1,?)", (now - 20 + i, lan))
+            con.commit()
+            con.close()
+            rows = crowdsec_service._repeat_sources(tmp, now, 60, 30)
+            self.assertEqual([r["ip"] for r in rows], ["8.8.8.8"])
+            self.assertEqual(rows[0]["count"], 31)
+            self.assertEqual(crowdsec_service._repeat_sources(tmp, now, 60, 40), [])
+
+    def test_push_once_posts_alert_and_honors_cooldown(self):
+        seen = {"login": 0, "alerts": []}
+
+        class StubLAPI(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                data = json.loads(body or b"{}")
+                if self.path == "/v1/watchers/login":
+                    seen["login"] += 1
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"token": "tok1"}).encode())
+                    return
+                if self.path == "/v1/alerts":
+                    if self.headers.get("Authorization") != "Bearer tok1":
+                        self.send_response(401)
+                        self.end_headers()
+                        return
+                    seen["alerts"].append(data)
+                    self.send_response(201)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(b'["1"]')
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+        srv = ThreadingHTTPServer(("127.0.0.1", 0), StubLAPI)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory(prefix="argus-cs-") as tmp:
+                url = "http://127.0.0.1:%d" % srv.server_address[1]
+                cfg, err = crowdsec_service.save_config(tmp, {
+                    "url": url, "api_key": "k1", "enabled": True, "push_enabled": True,
+                    "machine_id": "argus-push", "machine_password": "pw",
+                    "push_threshold": 30, "push_cooldown_s": 600,
+                })
+                self.assertIsNone(err)
+                now = 1798250000
+                src = [{"ip": "8.8.8.8", "count": 35, "first": now - 40, "last": now}]
+                res = crowdsec_service.push_once(tmp, now=now, sources=src)
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["sent"], 1)
+                self.assertEqual(seen["login"], 1)
+                self.assertEqual(len(seen["alerts"]), 1)
+                alert = seen["alerts"][0][0]
+                self.assertEqual(alert["scenario"], crowdsec_service.PUSH_SCENARIO)
+                self.assertEqual(alert["source"]["value"], "8.8.8.8")
+                self.assertTrue(alert["remediation"])
+                self.assertIn("scenario_hash", alert)
+                self.assertIn("scenario_version", alert)
+                # Same source inside the cooldown window is not pushed again.
+                res2 = crowdsec_service.push_once(tmp, now=now + 60, sources=src)
+                self.assertEqual(res2["sent"], 0)
+                self.assertEqual(len(seen["alerts"]), 1)
+                pub = crowdsec_service.public_state(tmp)
+                self.assertEqual(pub["status"]["push_sent"], 1)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 class DemoHttpTests(unittest.TestCase):

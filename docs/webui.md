@@ -239,4 +239,4 @@ The project background and credits:
 
 ## CrowdSec decisions
 
-When CrowdSec is configured in Setup, the **Protection** tab shows active decisions (value, scope, type, scenario, origin and expiry) and **Investigate** includes matching decisions for IPs and text. ARGUS is read-only: CrowdSec and its bouncers remain the only enforcement path.
+When CrowdSec is configured in Setup, the **Protection** tab shows active decisions (value, scope, type, scenario, origin and expiry) and **Investigate** includes matching decisions for IPs and text. ARGUS never calls bouncers or changes router/firewall rules. Optionally, with a machine login and **Event push** enabled in **Setup → CrowdSec**, ARGUS posts alerts for repeat inbound attackers (`crowdsecurity/argus-inbound-repeat`) to the LAPI so CrowdSec's own profile creates a local ban; see [Setup](setup.md#crowdsec-lapi-integration-optional).

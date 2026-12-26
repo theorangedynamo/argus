@@ -1,25 +1,37 @@
-"""Read-only CrowdSec LAPI integration for ARGUS.
+"""CrowdSec LAPI integration for ARGUS.
 
-ARGUS only reads CrowdSec's active decisions (GET /v1/decisions) with a
-bouncer API key. It never creates decisions, calls bouncers, or changes any
-firewall/router state. The API key is write-only in the UI and stored in
-data/crowdsec.json (mode 600). All functions use the standard library only.
+ARGUS reads CrowdSec's active decisions (GET /v1/decisions) with a bouncer
+API key and never calls bouncers or changes any firewall/router state. When
+event push is enabled, ARGUS also logs in with a dedicated machine login and
+POSTs alerts for repeat inbound attackers to /v1/alerts, so CrowdSec's own
+profile turns them into local decisions. Secrets are write-only in the UI and
+stored in data/crowdsec.json (mode 600). Standard library only.
 """
+import ipaddress
 import json
 import os
+import sqlite3
+import struct
 import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime
+from datetime import datetime, timezone
 
 DEFAULT_POLL = 60
 MIN_POLL = 15
 MAX_POLL = 3600
 CACHE_VERSION = 1
+DEFAULT_PUSH_THRESHOLD = 30
+DEFAULT_PUSH_WINDOW = 60
+DEFAULT_PUSH_COOLDOWN = 600
+PUSH_INTERVAL = 30
+PUSH_SCENARIO = "crowdsecurity/argus-inbound-repeat"
 _LOCK = threading.RLock()
+_TOKEN_LOCK = threading.Lock()
+_TOKENS = {}  # (lapi_url, machine_id) -> JWT
 
 
 def _config_path(data_dir):
@@ -28,6 +40,18 @@ def _config_path(data_dir):
 
 def _cache_path(data_dir):
     return os.path.join(data_dir, "crowdsec_cache.json")
+
+
+def _push_state_path(data_dir):
+    return os.path.join(data_dir, "crowdsec_push.json")
+
+
+def _clamp_int(value, default, low, high):
+    """Clamp a settings integer, falling back to the default on bad input."""
+    try:
+        return max(low, min(high, int(value)))
+    except (TypeError, ValueError):
+        return default
 
 
 def _atomic_write(path, obj, mode=0o600):
@@ -65,20 +89,36 @@ def _valid_url(url):
         return False
 
 
+def _default_config():
+    """Full config shape with defaults, used when the file is missing or bad."""
+    return {
+        "enabled": False, "url": "", "api_key": "", "poll_interval": DEFAULT_POLL,
+        "push_enabled": False, "machine_id": "", "machine_password": "",
+        "push_threshold": DEFAULT_PUSH_THRESHOLD, "push_window_s": DEFAULT_PUSH_WINDOW,
+        "push_cooldown_s": DEFAULT_PUSH_COOLDOWN,
+    }
+
+
 def load_config(data_dir):
     try:
         with open(_config_path(data_dir), encoding="utf-8") as fh:
             raw = json.load(fh)
         if not isinstance(raw, dict):
-            return {}
+            return _default_config()
         return {
             "enabled": bool(raw.get("enabled")),
             "url": str(raw.get("url") or "").strip().rstrip("/"),
             "api_key": str(raw.get("api_key") or ""),
             "poll_interval": max(MIN_POLL, min(MAX_POLL, int(raw.get("poll_interval") or DEFAULT_POLL))),
+            "push_enabled": bool(raw.get("push_enabled")),
+            "machine_id": str(raw.get("machine_id") or "").strip()[:200],
+            "machine_password": str(raw.get("machine_password") or ""),
+            "push_threshold": _clamp_int(raw.get("push_threshold"), DEFAULT_PUSH_THRESHOLD, 1, 1000),
+            "push_window_s": _clamp_int(raw.get("push_window_s"), DEFAULT_PUSH_WINDOW, 10, 3600),
+            "push_cooldown_s": _clamp_int(raw.get("push_cooldown_s"), DEFAULT_PUSH_COOLDOWN, 60, 86400),
         }
     except Exception:
-        return {"enabled": False, "url": "", "api_key": "", "poll_interval": DEFAULT_POLL}
+        return _default_config()
 
 
 def load_cache(data_dir):
@@ -110,10 +150,33 @@ def save_config(data_dir, patch):
             new["poll_interval"] = max(MIN_POLL, min(MAX_POLL, int(patch.get("poll_interval"))))
         except (TypeError, ValueError):
             return None, "Poll interval must be 15–3600 seconds"
+    if "push_enabled" in patch:
+        new["push_enabled"] = _bool(patch.get("push_enabled"))
+    if "machine_id" in patch:
+        new["machine_id"] = str(patch.get("machine_id") or "").strip()[:200]
+    if patch.get("machine_password") not in (None, ""):
+        new["machine_password"] = str(patch.get("machine_password"))[:500]
+    for key, default, low, high, label in (
+        ("push_threshold", DEFAULT_PUSH_THRESHOLD, 1, 1000, "Push threshold must be 1–1000 blocks"),
+        ("push_window_s", DEFAULT_PUSH_WINDOW, 10, 3600, "Push window must be 10–3600 seconds"),
+        ("push_cooldown_s", DEFAULT_PUSH_COOLDOWN, 60, 86400, "Push cooldown must be 60–86400 seconds"),
+    ):
+        if key in patch:
+            try:
+                new[key] = max(low, min(high, int(patch.get(key))))
+            except (TypeError, ValueError):
+                return None, label
     if new.get("enabled") and not new.get("url"):
         return None, "Add the CrowdSec LAPI URL before enabling integration"
     if new.get("enabled") and not new.get("api_key"):
         return None, "Add the CrowdSec bouncer API key before enabling integration"
+    if new.get("push_enabled"):
+        if not new.get("url"):
+            return None, "Add the CrowdSec LAPI URL before enabling event push"
+        if not new.get("machine_id"):
+            return None, "Add the CrowdSec machine id before enabling event push"
+        if not new.get("machine_password"):
+            return None, "Add the CrowdSec machine password before enabling event push"
     _atomic_write(_config_path(data_dir), new, 0o600)
     return new, None
 
@@ -139,6 +202,12 @@ def public_state(data_dir):
             "url": cfg.get("url") or "",
             "has_api_key": bool(cfg.get("api_key")),
             "poll_interval": cfg.get("poll_interval") or DEFAULT_POLL,
+            "push_enabled": bool(cfg.get("push_enabled")),
+            "machine_id": cfg.get("machine_id") or "",
+            "has_machine_password": bool(cfg.get("machine_password")),
+            "push_threshold": cfg.get("push_threshold") or DEFAULT_PUSH_THRESHOLD,
+            "push_window_s": cfg.get("push_window_s") or DEFAULT_PUSH_WINDOW,
+            "push_cooldown_s": cfg.get("push_cooldown_s") or DEFAULT_PUSH_COOLDOWN,
         },
         "status": {
             "state": status,
@@ -146,6 +215,9 @@ def public_state(data_dir):
             "last_ok": st.get("last_ok"),
             "last_error": st.get("last_error") or "",
             "count": st.get("count", len(cache.get("decisions") or [])),
+            "push_last_ok": st.get("push_last_ok"),
+            "push_last_error": st.get("push_last_error") or "",
+            "push_sent": int(st.get("push_sent") or 0),
         },
         "summary": cache.get("summary") or {},
     }
@@ -341,6 +413,222 @@ def investigate(data_dir, ips=None, text=None, limit=30):
     except (TypeError, ValueError):
         limit = 30
     return out[:limit]
+
+
+def _iso_utc(ts):
+    """RFC3339 UTC timestamp for CrowdSec alert start/stop fields."""
+    return datetime.fromtimestamp(int(ts), timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _int_to_ip(value):
+    """ARGUS stores IPv4 sources as big-endian uint32 integers."""
+    try:
+        return ".".join(str(b) for b in struct.pack("!I", int(value) & 0xFFFFFFFF))
+    except Exception:
+        return ""
+
+
+def _machine_login(cfg):
+    """Exchange the machine login for a JWT that can POST alerts to LAPI."""
+    url = str(cfg.get("url") or "").rstrip("/") + "/v1/watchers/login"
+    body = json.dumps({
+        "machine_id": str(cfg.get("machine_id") or ""),
+        "password": str(cfg.get("machine_password") or ""),
+        "scenarios": [PUSH_SCENARIO],
+    }).encode("utf-8")
+    req = urllib.request.Request(url, data=body, method="POST", headers={
+        "Content-Type": "application/json", "Accept": "application/json",
+        "User-Agent": "argus-crowdsec-push/1.0",
+    })
+    with urllib.request.urlopen(req, timeout=15) as response:
+        data = json.loads(response.read().decode("utf-8", "replace") or "{}")
+    token = str(data.get("token") or "")
+    if not token:
+        raise ValueError("CrowdSec login returned no token")
+    return token
+
+
+def _auth_post(cfg, path, payload, timeout=15):
+    """POST JSON to LAPI with the cached machine JWT; re-login once on 401."""
+    key = (str(cfg.get("url") or ""), str(cfg.get("machine_id") or ""))
+    with _TOKEN_LOCK:
+        token = _TOKENS.get(key)
+    if not token:
+        token = _machine_login(cfg)
+        with _TOKEN_LOCK:
+            _TOKENS[key] = token
+    for attempt in (1, 2):
+        req = urllib.request.Request(
+            str(cfg.get("url") or "").rstrip("/") + path,
+            data=json.dumps(payload).encode("utf-8"), method="POST",
+            headers={"Content-Type": "application/json", "Accept": "application/json",
+                     "Authorization": "Bearer " + token,
+                     "User-Agent": "argus-crowdsec-push/1.0"})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
+                raw = response.read().decode("utf-8", "replace")
+                return json.loads(raw) if raw else {}
+        except urllib.error.HTTPError as exc:
+            if exc.code == 401 and attempt == 1:
+                with _TOKEN_LOCK:
+                    _TOKENS.pop(key, None)
+                token = _machine_login(cfg)
+                with _TOKEN_LOCK:
+                    _TOKENS[key] = token
+                continue
+            raise
+
+
+def _repeat_sources(data_dir, now, window_s, threshold):
+    """Inbound sources with at least `threshold` Skynet blocks in the window.
+
+    Opens a short read-only connection so the collector thread's SQLite
+    handle is never shared across threads.
+    """
+    db_path = os.path.join(data_dir, "skynet.db")
+    if not os.path.exists(db_path):
+        return []
+    uri = "file:" + urllib.parse.quote(db_path) + "?mode=ro"
+    try:
+        con = sqlite3.connect(uri, uri=True, timeout=10)
+    except Exception:
+        return []
+    try:
+        rows = con.execute(
+            "SELECT src, COUNT(*), MIN(ts), MAX(ts) FROM events "
+            "WHERE kind = 1 AND ts >= ? AND ts <= ? GROUP BY src HAVING COUNT(*) >= ?",
+            (int(now) - int(window_s), int(now), int(threshold))).fetchall()
+    except Exception:
+        return []
+    finally:
+        con.close()
+    out = []
+    for src, count, first_ts, last_ts in rows:
+        ip = _int_to_ip(src)
+        try:
+            # Skip LAN, loopback, CGNAT and documentation ranges; only real
+            # internet sources should ever be pushed to CrowdSec.
+            if not ip or not ipaddress.ip_address(ip).is_global:
+                continue
+        except ValueError:
+            continue
+        out.append({"ip": ip, "count": int(count), "first": int(first_ts), "last": int(last_ts)})
+    return out
+
+
+def _load_cooldowns(data_dir):
+    """Per-IP cooldown map, persisted so a container restart keeps dedupe."""
+    try:
+        with open(_push_state_path(data_dir), encoding="utf-8") as fh:
+            raw = json.load(fh)
+        cool = raw.get("cooldowns") if isinstance(raw, dict) else {}
+        raw2 = {}
+        for ip, ts in (cool or {}).items():
+            try:
+                raw2[str(ip)] = int(ts)
+            except (TypeError, ValueError):
+                continue
+        return raw2
+    except Exception:
+        return {}
+
+
+def _save_cooldowns(data_dir, cooldowns, now, cooldown_s):
+    """Persist only cooldowns still relevant to the next cycles."""
+    cutoff = int(now) - max(int(cooldown_s) * 2, 3600)
+    trimmed = {ip: ts for ip, ts in cooldowns.items() if ts >= cutoff}
+    _atomic_write(_push_state_path(data_dir), {"cooldowns": trimmed}, 0o600)
+
+
+def _build_alert(cfg, source, now):
+    """One CrowdSec alert object for a repeat inbound source (matches the
+    payload accepted by LAPI: scenario_hash/scenario_version are required)."""
+    ip = source["ip"]
+    window = int(cfg.get("push_window_s") or DEFAULT_PUSH_WINDOW)
+    threshold = int(cfg.get("push_threshold") or DEFAULT_PUSH_THRESHOLD)
+    start_ts = source.get("first") or (now - window)
+    stop_ts = source.get("last") or now
+    return {
+        "scenario": PUSH_SCENARIO,
+        "scenario_hash": "",
+        "scenario_version": "",
+        "message": "ARGUS: %d inbound Skynet blocks from %s in %ds" % (source["count"], ip, window),
+        "events_count": int(source["count"]),
+        "capacity": threshold,
+        "leakspeed": "1m" if window == 60 else "%ds" % window,
+        "start_at": _iso_utc(start_ts),
+        "stop_at": _iso_utc(stop_ts),
+        "simulated": False,
+        "remediation": True,
+        "source": {"scope": "Ip", "value": ip, "ip": ip},
+        "events": [{"timestamp": _iso_utc(stop_ts),
+                    "meta": [{"key": "source_ip", "value": ip},
+                             {"key": "service", "value": "argus"}]}],
+    }
+
+
+def _update_push_status(data_dir, now, ok, sent, error):
+    """Merge push outcome into the cached status without losing decisions."""
+    with _LOCK:
+        cache = load_cache(data_dir)
+        status = dict(cache.get("status") or {})
+        status["push_last_try"] = now
+        if ok:
+            status["push_last_ok"] = now
+            status["push_last_error"] = ""
+        else:
+            status["push_last_error"] = (error or "push failed")[:300]
+        status["push_sent"] = int(status.get("push_sent") or 0) + int(sent or 0)
+        cache.update({"version": CACHE_VERSION, "status": status})
+        _atomic_write(_cache_path(data_dir), cache, 0o600)
+
+
+def push_once(data_dir, now=None, sources=None):
+    """Push alerts for repeat inbound sources; no-op when push is off."""
+    cfg = load_config(data_dir)
+    now = int(now if now is not None else time.time())
+    if not (cfg.get("push_enabled") and cfg.get("url") and cfg.get("machine_id") and cfg.get("machine_password")):
+        return {"ok": False, "skipped": True, "sent": 0, "sources": [], "error": ""}
+    if sources is None:
+        sources = _repeat_sources(data_dir, now, cfg.get("push_window_s") or DEFAULT_PUSH_WINDOW,
+                                  cfg.get("push_threshold") or DEFAULT_PUSH_THRESHOLD)
+    cooldowns = _load_cooldowns(data_dir)
+    cooldown_s = int(cfg.get("push_cooldown_s") or DEFAULT_PUSH_COOLDOWN)
+    sent = 0
+    sent_sources = []
+    errors = []
+    for source in sources:
+        ip = source.get("ip")
+        if not ip:
+            continue
+        if now - int(cooldowns.get(ip, 0)) < cooldown_s:
+            continue
+        try:
+            _auth_post(cfg, "/v1/alerts", [_build_alert(cfg, source, now)])
+            cooldowns[ip] = now
+            sent += 1
+            sent_sources.append({"ip": ip, "events": int(source.get("count") or 0)})
+        except Exception as exc:
+            errors.append("%s: %s" % (ip, _map_error(exc)))
+    if sent:
+        _save_cooldowns(data_dir, cooldowns, now, cooldown_s)
+    error = "; ".join(errors)[:300]
+    if sent or error:
+        _update_push_status(data_dir, now, not errors, sent, error)
+    return {"ok": not errors, "skipped": False, "sent": sent, "sources": sent_sources, "error": error}
+
+
+def push_loop(data_dir):
+    """Periodic repeat-inbound detection; only pushes when enabled."""
+    while True:
+        try:
+            cfg = load_config(data_dir)
+            if (cfg.get("push_enabled") and cfg.get("url") and cfg.get("machine_id")
+                    and cfg.get("machine_password")):
+                push_once(data_dir)
+        except Exception:
+            pass
+        time.sleep(PUSH_INTERVAL)
 
 
 def poll_loop(data_dir):

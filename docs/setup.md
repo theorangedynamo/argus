@@ -560,9 +560,9 @@ Debug mode logs full tracebacks and returns stack traces in API errors. Leave it
 - Back up `data/` and keep the backup private; it contains local network and block history.
 - The only outbound requests are optional: ipdeny country zones, Skynet, TAILMON, Asuswrt-Merlin stable and AdGuard Home update checks, ARGUS release check, Shodan InternetDB when enabled, Tailscale status reads on the router, and notifications through channels you enable. Configure only notification destinations you trust; anyone who can change Notify settings can send alert content there.
 
-## CrowdSec LAPI integration (optional, read-only)
+## CrowdSec LAPI integration (optional)
 
-ARGUS can display the active decisions from an existing CrowdSec Local API. It only reads `GET /v1/decisions` with a bouncer API key and never creates decisions, calls bouncers or changes router/firewall rules.
+ARGUS can display the active decisions from an existing CrowdSec Local API. It reads `GET /v1/decisions` with a bouncer API key and never calls bouncers or changes router/firewall rules.
 
 1. Create a dedicated read-only bouncer key on the CrowdSec host:
    ```sh
@@ -573,6 +573,15 @@ ARGUS can display the active decisions from an existing CrowdSec Local API. It o
 
 The active decisions appear on the **Protection** tab and in **Investigate**; MCP clients can read them with `argus_crowdsec_summary` and `argus_list_crowdsec_decisions`.
 
-### Feeding ARGUS inbound events to CrowdSec (optional)
+### Pushing repeat inbound alerts to CrowdSec (optional)
 
-ARGUS exposes a read-only NDJSON feed at `/api/crowdsec/feed?since=<id>&limit=500` (and `?latest=1` for the current tail). A small bridge on the CrowdSec host polls it and appends normalized Skynet inbound events to a log file for CrowdSec's custom parser/scenario. ARGUS never writes to CrowdSec or the router; no bouncer is required.
+ARGUS can push alerts for repeat inbound attackers straight to the CrowdSec LAPI, so CrowdSec's default profile creates a local ban decision — no bridge container, parser or scenario needed. Each 30s cycle ARGUS counts inbound Skynet blocks per source from its event store and posts one alert (`crowdsecurity/argus-inbound-repeat`) per source that reaches the threshold inside the window.
+
+1. Create a dedicated machine login on the CrowdSec host (choose a strong password):
+   ```sh
+   cscli machines add argus-push --password 'CHOOSE-A-STRONG-PASSWORD'
+   ```
+2. In ARGUS open **Setup → CrowdSec LAPI**, fill **Machine id** (`argus-push`) and **Machine password**, tick **Push repeat inbound alerts to CrowdSec**, set the threshold (default 30 blocks per 60 s) and cooldown (default 600 s), then **Save CrowdSec settings**.
+3. Credentials are write-only and stored in `data/crowdsec.json` (mode `600`). Alerts appear as decisions with origin `crowdsec` in the Protection tab and `cscli decisions list`.
+
+The read-only NDJSON feed (`/api/crowdsec/feed`) remains available for external consumers.

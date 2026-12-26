@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.23 - 2026-12-25
+
+- CrowdSec event push built into ARGUS (optional): Setup → CrowdSec adds machine id, write-only machine password, repeat threshold (default 30 inbound blocks per 60 s) and cooldown (default 600 s). Every 30 s ARGUS detects repeat inbound attackers in its own event store and POSTs alerts (`crowdsecurity/argus-inbound-repeat`, `remediation: true`) to the CrowdSec LAPI with a machine JWT, so CrowdSec's default profile creates a local ban — no bridge container, log file, parser or custom scenario.
+- Protection tab shows push status (on/off, alerts sent, last success or error); `/api/config` exposes push config/status with secrets write-only.
+- New **CrowdSec integration setup guide** on the Setup tab (Docker stack, Caddy collection, bouncer key, machine login, blocklist mirror → Skynet) and a matching Part 4 guide on the public setup page; troubleshooting notes and docs updated.
+- Added tests for push config validation, repeat-source detection (threshold + non-global skip), alert payload shape and cooldown dedupe (suite now 29 tests).
+
 ## 1.0.22 - 2026-12-24
 
 - Phase 2B: read-only `/api/crowdsec/feed` NDJSON endpoint for inbound Skynet events; BOSGAME CrowdSec bridge writes the feed to `/argus-logs/argus.log` with a custom `crowdsecurity/argus-logs` parser and `crowdsecurity/argus-inbound-repeat` scenario (no bouncer).

@@ -47,7 +47,7 @@ Bug reports and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md
 
 ## Credits
 
-ARGUS is independent and not affiliated with or endorsed by ASUS, Asuswrt-Merlin, Trend Micro, Skynet, TAILMON, AdGuard, Pi-hole or Diversion. Thanks to their maintainers:
+ARGUS is independent and not affiliated with or endorsed by ASUS, Asuswrt-Merlin, Trend Micro, Skynet, TAILMON, AdGuard, Pi-hole, Diversion or CrowdSec. Thanks to their maintainers:
 
 - [Asuswrt-Merlin](https://www.asuswrt-merlin.net/) — third-party ASUS router firmware
 - [Skynet](https://github.com/Adamm00/IPSet_ASUS) — firewall add-on and block history
@@ -55,6 +55,7 @@ ARGUS is independent and not affiliated with or endorsed by ASUS, Asuswrt-Merlin
 - [AdGuard Home](https://github.com/AdguardTeam/AdGuardHome) — DNS filtering source for the DNS tab
 - [Pi-hole](https://pi-hole.net/) — DNS sinkhole, supported via its v6 read-only API
 - [Diversion](https://diversion.ch/) — router-side DNS ad blocker (support coming soon)
+- [CrowdSec](https://www.crowdsec.net/) — open-source detection engine; ARGUS reads its decisions and can push repeat inbound alerts (see [Setup](docs/setup.md#crowdsec-lapi-integration-optional))
 - Trend Micro AiProtection and ASUS Traffic Analyzer — router-side protection and DPI
 - [ipdeny](https://www.ipdeny.com/) — IP-to-country data
 

@@ -6727,6 +6727,9 @@ if __name__ == "__main__":
     if not DEMO:
         threading.Thread(target=dns_service.poll_loop, args=(DATA,), daemon=True).start()
         threading.Thread(target=crowdsec_service.poll_loop, args=(DATA,), daemon=True).start()
+        # Repeat-inbound detection: pushes alerts to CrowdSec LAPI only when
+        # the user turned event push on in Setup -> CrowdSec.
+        threading.Thread(target=crowdsec_service.push_loop, args=(DATA,), daemon=True).start()
     if ARGUS_UPDATE_CHECK and not DEMO:
         threading.Thread(target=maybe_argus_update_check, daemon=True).start()
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)

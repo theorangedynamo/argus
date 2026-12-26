@@ -1222,9 +1222,9 @@
     </div>
 
     <div class="panel" id="panel-crowdsec">
-      <div class="head"><h2>CrowdSec LAPI — read-only decisions</h2><span class="meta" id="cs-state">not configured</span></div>
+      <div class="head"><h2>CrowdSec LAPI — decisions and event push</h2><span class="meta" id="cs-state">not configured</span></div>
       <div class="inner">
-        <div class="ticker" style="margin:0 0 10px">ARGUS reads active CrowdSec decisions from the LAPI using a bouncer API key. It never creates decisions, calls bouncers or changes firewall/router rules. Keep the LAPI on your LAN or private tailnet.</div>
+        <div class="ticker" style="margin:0 0 10px">ARGUS reads active CrowdSec decisions from the LAPI using a bouncer API key. Optionally, with a machine login, ARGUS can push repeat inbound-block alerts to the LAPI so CrowdSec's profile creates local decisions. ARGUS never calls bouncers or changes firewall/router rules. Keep the LAPI on your LAN or private tailnet.</div>
         <div class="setup-grid">
           <div class="fld"><label for="cs-url">CrowdSec LAPI URL</label>
             <input id="cs-url" type="text" placeholder="http://192.168.1.20:8080" autocomplete="off">
@@ -1237,12 +1237,122 @@
             <div class="hint">How often ARGUS refreshes the active decisions (15–3600 s).</div></div>
           <div class="fld"><label for="cs-enabled">State</label>
             <label class="chkline"><input id="cs-enabled" type="checkbox"> Enable CrowdSec decision polling</label></div>
+          <div class="fld"><label for="cs-push-enabled">Event push</label>
+            <label class="chkline"><input id="cs-push-enabled" type="checkbox"> Push repeat inbound alerts to CrowdSec</label>
+            <div class="hint">Needs a machine login (<span class="mono">cscli machines add argus-push --password …</span>). ARGUS posts one alert per source that crosses the threshold; CrowdSec's default profile turns it into a 4h local ban.</div></div>
+          <div class="fld"><label for="cs-machine-id">Machine id</label>
+            <input id="cs-machine-id" type="text" placeholder="argus-push" autocomplete="off"></div>
+          <div class="fld"><label for="cs-machine-pass">Machine password</label>
+            <input id="cs-machine-pass" type="password" placeholder="not set" autocomplete="new-password">
+            <div class="hint">Write-only; leave blank to keep the saved password.</div></div>
+          <div class="fld"><label for="cs-push-threshold">Repeat threshold (blocks / 60 s)</label>
+            <input id="cs-push-threshold" type="number" min="1" max="1000" placeholder="30">
+            <div class="hint">Inbound Skynet blocks from one source inside the window before ARGUS pushes an alert.</div></div>
+          <div class="fld"><label for="cs-push-cooldown">Push cooldown (seconds)</label>
+            <input id="cs-push-cooldown" type="number" min="60" max="86400" placeholder="600">
+            <div class="hint">Do not push the same IP again within this time (default 600 s).</div></div>
         </div>
         <div class="setup-actions">
           <button class="btn" id="cs-test-btn" type="button">Test connection</button>
           <button class="btn primary" id="cs-save-btn" type="button">Save CrowdSec settings</button>
         </div>
         <div class="setup-result" id="cs-result"></div>
+      </div>
+    </div>
+
+    <div class="panel" id="panel-crowdsec-guide">
+      <div class="head"><h2>CrowdSec integration — setup guide</h2><span class="meta">optional · decisions + repeat-alert push</span></div>
+      <div class="inner">
+        <div class="ticker" style="margin:0 0 10px">CrowdSec is an open-source detection engine. ARGUS reads its active decisions (bouncer key) and can push repeat inbound alerts (machine login) so CrowdSec creates local bans. Install CrowdSec on a LAN host — for example the same box running ARGUS or a small server next to your Caddy reverse proxy.</div>
+        <ol class="steps">
+          <li>
+            <h3>Run CrowdSec with the Caddy collection</h3>
+            <p>Put CrowdSec in a small Docker Compose stack and mount Caddy's access-log directory read-only. Example <code>docker-compose.yml</code> (replace <code>/path/to/caddy/logs</code> and the host IP):</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="cs-guide-compose">Copy</button><pre class="snip" id="cs-guide-compose">services:
+  crowdsec:
+    image: crowdsecurity/crowdsec:latest
+    container_name: crowdsec
+    restart: unless-stopped
+    environment:
+      COLLECTIONS: "crowdsecurity/caddy"
+      GID: "1000"
+    ports:
+      - "192.168.1.20:8080:8080"
+    volumes:
+      - ./config:/etc/crowdsec
+      - ./data:/var/lib/crowdsec/data
+      - /path/to/caddy/logs:/logs:ro</pre></div>
+            <p>Tell CrowdSec where the access log is: create <code>./config/acquis.d/caddy.yaml</code> with:</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="cs-guide-acquis">Copy</button><pre class="snip" id="cs-guide-acquis">filenames:
+  - /logs/access.log
+labels:
+  type: caddy</pre></div>
+            <p>Start it with <code>docker compose up -d</code>. CrowdSec loads files from <code>/etc/crowdsec/acquis.yaml</code> and <code>/etc/crowdsec/acquis.d/*.yaml</code>. Keep LAPI on your LAN or private tailnet.</p>
+          </li>
+          <li>
+            <h3>Create a read-only bouncer key for ARGUS</h3>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="cs-guide-bouncer">Copy</button><pre class="snip" id="cs-guide-bouncer">sudo docker exec crowdsec cscli bouncers add argus-readonly</pre></div>
+            <p>Copy the key it prints (shown once). Fill <b>CrowdSec LAPI URL</b> and <b>Bouncer API key</b> above, press <b>Test connection</b>, then <b>Save CrowdSec settings</b>. Active decisions now appear on the Protection tab and in Investigate.</p>
+          </li>
+          <li>
+            <h3>Push repeat inbound alerts (optional)</h3>
+            <p>Create a dedicated machine login. Pass <code>-f</code> with a throwaway path so <code>cscli</code> does not overwrite the engine's own <code>local_api_credentials.yaml</code>:</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="cs-guide-machine">Copy</button><pre class="snip" id="cs-guide-machine">sudo docker exec crowdsec cscli machines add argus-push --password 'CHOOSE-A-STRONG-PASSWORD' -f /tmp/argus-push.yaml</pre></div>
+            <p>Tick <b>Push repeat inbound alerts to CrowdSec</b> above, set <b>Machine id</b> to <code>argus-push</code> and enter the same password. ARGUS counts inbound Skynet blocks per source over 60 s (default 30) and posts one alert (<code>crowdsecurity/argus-inbound-repeat</code>) per source; CrowdSec's default profile turns it into a 4 h local ban. No bridge container, log file or custom scenario is needed.</p>
+          </li>
+          <li>
+            <h3>Feed the CrowdSec community blocklist to Skynet (optional)</h3>
+            <p>CrowdSec keeps the CAPI community blocklist in its LAPI. To let the router enforce it, add the official blocklist-mirror container and one Skynet feed source:</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="cs-guide-mirror">Copy</button><pre class="snip" id="cs-guide-mirror">  blocklist-mirror:
+    image: crowdsecurity/blocklist-mirror:latest
+    container_name: crowdsec-blocklist-mirror
+    restart: unless-stopped
+    depends_on:
+      - crowdsec
+    ports:
+      - "192.168.1.20:41412:41412"
+    volumes:
+      - ./blocklist-mirror.yaml:/etc/crowdsec/bouncers/crowdsec-blocklist-mirror.yaml:ro</pre></div>
+            <p><code>blocklist-mirror.yaml</code> (replace the key with a second bouncer from <code>cscli bouncers add skynet-blocklist-mirror</code>):</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="cs-guide-mirrorcfg">Copy</button><pre class="snip" id="cs-guide-mirrorcfg">config_version: v1.0
+crowdsec_config:
+  lapi_key: REPLACE_WITH_BOUNCER_KEY
+  lapi_url: http://crowdsec:8080
+  update_frequency: 60s
+  only_include_decisions_from:
+    - CAPI
+  supported_decisions_types:
+    - ban
+blocklists:
+  - format: plain_text
+    endpoint: /CrowdSec.txt
+    authentication:
+      type: ip_based
+      trusted_ips:
+        - 127.0.0.1
+        - ::1
+        - 192.168.1.1
+listen_uri: 0.0.0.0:41412
+metrics:
+  enabled: false
+log_media: stdout
+enable_access_logs: false</pre></div>
+            <p><code>trusted_ips</code> is your router's LAN address. On the router, register the list once — Skynet's existing daily <code>banmalware</code> cron refreshes it from then on:</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="cs-guide-skynet">Copy</button><pre class="snip" id="cs-guide-skynet">sh /jffs/scripts/firewall banmalware add http://192.168.1.20:41412/CrowdSec.txt
+sh /jffs/scripts/firewall debug genstats</pre></div>
+            <p>The second line republishes Skynet's <code>settings.js</code> so the new feed appears in the Skynet WebUI and ARGUS right away (the next scheduled stats run would do it too).</p>
+          </li>
+        </ol>
+        <details class="installkey">
+          <summary>CrowdSec troubleshooting</summary>
+          <div class="ticker" style="line-height:1.6">
+            <b>“Cannot reach CrowdSec LAPI”</b> — check the URL from the ARGUS host: <code>curl -s http://&lt;crowdsec-host&gt;:8080/health</code>. Confirm the port is published on the LAN IP, not just loopback.<br>
+            <b>401 / 403</b> — the bouncer key is wrong or revoked. Create a new one with <code>cscli bouncers add argus-readonly</code> and paste it again.<br>
+            <b>Push enabled but nothing sent</b> — alerts only fire when one source has at least the threshold (30) of inbound blocks inside 60 s; quiet networks may take a while. Check the status line on the Protection tab, and <code>cscli decisions list</code> / <code>cscli alerts list</code> on the CrowdSec host.<br>
+            <b>Login fails</b> — the machine id must match (<code>argus-push</code>) and the password is the one you passed to <code>cscli machines add</code>. If you accidentally ran <code>cscli machines add</code> without <code>-f</code>, restore the engine login with <code>cscli machines add localhost --auto --force -f /etc/crowdsec/local_api_credentials.yaml</code> and restart the CrowdSec container.<br>
+            <b>Skynet feed shows 0 entries / not listed</b> — run the <code>debug genstats</code> line above; check <code>sh /jffs/scripts/firewall banmalware sources</code> on the router.
+          </div>
+        </details>
       </div>
     </div>
 
@@ -3576,6 +3686,14 @@ async function loadSetup(force) {
         $("cs-key").placeholder = csc.has_api_key ? "*".repeat(20) : "not set";
         $("cs-poll").value = csc.poll_interval ?? 60;
         $("cs-enabled").checked = !!csc.enabled;
+        if ($("cs-push-enabled")) {
+          $("cs-push-enabled").checked = !!csc.push_enabled;
+          $("cs-machine-id").value = csc.machine_id || "";
+          $("cs-machine-pass").value = "";
+          $("cs-machine-pass").placeholder = csc.has_machine_password ? "*".repeat(20) : "not set";
+          $("cs-push-threshold").value = csc.push_threshold ?? 30;
+          $("cs-push-cooldown").value = csc.push_cooldown_s ?? 600;
+        }
         if ($("cs-state")) {
           const cst = (setupData.crowdsec && setupData.crowdsec.status) || {};
           $("cs-state").textContent = cst.state || "not configured";
@@ -3695,12 +3813,18 @@ function csSetupMsg(kind, html) {
   el.innerHTML = html;
 }
 function csSetupForm() {
-  return {config: {
+  const f = {config: {
     url: $("cs-url").value.trim(),
     api_key: $("cs-key").value,
     enabled: $("cs-enabled").checked,
     poll_interval: parseInt($("cs-poll").value, 10) || 60,
+    push_enabled: $("cs-push-enabled") ? $("cs-push-enabled").checked : false,
+    machine_id: $("cs-machine-id") ? $("cs-machine-id").value.trim() : "",
+    machine_password: $("cs-machine-pass") ? $("cs-machine-pass").value : "",
+    push_threshold: $("cs-push-threshold") ? (parseInt($("cs-push-threshold").value, 10) || 30) : 30,
+    push_cooldown_s: $("cs-push-cooldown") ? (parseInt($("cs-push-cooldown").value, 10) || 600) : 600,
   }};
+  return f;
 }
 async function csSaveSettings() {
   csSetupMsg("", "Saving…");
@@ -3711,8 +3835,12 @@ async function csSaveSettings() {
     setupData = Object.assign(setupData || {}, {crowdsec: d.crowdsec});
     $("cs-key").value = "";
     $("cs-key").placeholder = (d.crowdsec && d.crowdsec.config && d.crowdsec.config.has_api_key) ? "*".repeat(20) : "not set";
+    if ($("cs-machine-pass")) {
+      $("cs-machine-pass").value = "";
+      $("cs-machine-pass").placeholder = (d.crowdsec && d.crowdsec.config && d.crowdsec.config.has_machine_password) ? "*".repeat(20) : "not set";
+    }
     if ($("cs-state")) $("cs-state").textContent = (d.crowdsec && d.crowdsec.status && d.crowdsec.status.state) || "saved";
-    csSetupMsg("ok", "✓ Saved CrowdSec settings. ARGUS polls the LAPI read-only.");
+    csSetupMsg("ok", "✓ Saved CrowdSec settings. ARGUS polls the LAPI read-only" + ((d.crowdsec && d.crowdsec.config && d.crowdsec.config.push_enabled) ? " and pushes repeat inbound alerts." : "."));
   } catch (e) { csSetupMsg("err", "✗ " + esc(String(e))); }
 }
 async function csTestSettings() {
@@ -3754,7 +3882,11 @@ function renderCrowdsec(d) {
   if ($("cs-status")) {
     const lastOk = st.last_ok ? dateStr(st.last_ok) : "never";
     const err = st.last_error ? `<br><span class="badge bad">${esc(st.last_error)}</span>` : "";
-    $("cs-status").innerHTML = `State: <span class="badge ${st.state === "live" ? "ok" : (st.state === "error" ? "bad" : "dim")}">${esc(st.state || "not configured")}</span><br>Last successful poll: ${esc(lastOk)}<br>Endpoint: <span class="mono">${esc(cfg.url || "not set")}</span>${err}`;
+    const pushOn = cfg.push_enabled ? `<span class="badge ok">on</span>` : `<span class="badge dim">off</span>`;
+    const pushLine = `Event push: ${pushOn} · sent ${fmt(st.push_sent || 0)}` +
+      (st.push_last_ok ? ` · last ${esc(dateStr(st.push_last_ok))}` : "") +
+      (st.push_last_error ? `<br><span class="badge bad">${esc(st.push_last_error)}</span>` : "");
+    $("cs-status").innerHTML = `State: <span class="badge ${st.state === "live" ? "ok" : (st.state === "error" ? "bad" : "dim")}">${esc(st.state || "not configured")}</span><br>Last successful poll: ${esc(lastOk)}<br>Endpoint: <span class="mono">${esc(cfg.url || "not set")}</span><br>${pushLine}${err}`;
   }
   const rows = d.decisions || [];
   $("cs-rows").innerHTML = rows.length ? rows.map(r =>
@@ -3762,7 +3894,7 @@ function renderCrowdsec(d) {
     `<td class="wrap-cell">${esc(r.scenario || "–")}</td><td class="muted">${esc(r.origin || "–")}</td>` +
     `<td class="muted">${r.until_ts ? esc(dateStr(r.until_ts)) : esc(r.until || "–")}</td><td>${r.simulated ? '<span class="badge dim">sim</span>' : ""}</td></tr>`
   ).join("") : `<tr><td colspan="7" class="empty">${cfg.enabled ? "No active CrowdSec decisions returned." : "CrowdSec integration is disabled or not configured (Setup → CrowdSec)."}</td></tr>`;
-  if ($("cs-note")) $("cs-note").textContent = "Read-only decisions from CrowdSec LAPI; ARGUS never creates decisions or changes router/firewall rules.";
+  if ($("cs-note")) $("cs-note").textContent = "Decisions come from CrowdSec LAPI. ARGUS never calls bouncers or changes router/firewall rules; event push only sends repeat-inbound alerts to CrowdSec so its profile creates local decisions.";
 }
 let MCP_STATE = null;
 function mcpMsg(kind, html) {
