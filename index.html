@@ -1193,6 +1193,47 @@
       </div>
     </div>
 
+    <div class="panel pull-only sec collapsed" id="setup-router-guide">
+      <div class="head"><h2>Router setup — what to configure on the router (SSH method)</h2><span class="meta">do this once on your ASUS router</span></div>
+      <div class="inner about">
+        <ol class="steps">
+          <li>
+            <h3>Requirements</h3>
+            <p>An <b>ASUS router running Asuswrt-Merlin</b> (IPSet 6 or 7) with a writable USB drive and <b>Skynet v9</b> installed — Skynet is the firewall add-on by Adamm00, <code>Adamm00/IPSet_ASUS</code> on GitHub, installed via <code>amtm</code> or its installer. Skynet only runs on Asuswrt-Merlin: it does not support stock AsusWRT, OpenWrt, DD-WRT or other brands. ARGUS needs Skynet's v9 SQLite block history (<code>history.db</code>).</p>
+            <p>Confirm Skynet is current over SSH on the router:</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s1">Copy</button><pre class="snip" id="s1">sh /jffs/scripts/firewall version</pre></div>
+          </li>
+          <li>
+            <h3>Enable SSH on the router</h3>
+            <p>Router WebUI → <b>Administration → System</b> → set <b>Enable SSH</b> to <b>LAN only</b> (not "LAN + WAN"), choose the SSH port (default 22). Note the router login name — it is the <b>SSH user</b> you will enter here (often <code>admin</code>).</p>
+          </li>
+          <li>
+            <h3>Authorize ARGUS's SSH key on the router</h3>
+            <p>ARGUS needs a dedicated SSH key. The one-line installer created one at <code>/etc/argus/argus_key</code> and printed its public key; if you installed ARGUS another way, use the key path configured in the Configuration panel above. Show the public key on the ARGUS host:</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s2">Copy</button><pre class="snip" id="s2">sudo cat /etc/argus/argus_key.pub</pre></div>
+            <p>Paste that line into Router WebUI → <b>Administration → System → SSH Authentication Key</b>, then Apply.</p>
+            <p>Test it from the ARGUS host before going further (adjust the path if you used a different key):</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s3">Copy</button><pre class="snip" id="s3">ssh -i /etc/argus/argus_key -p 22 admin@192.168.1.1 "nvram get productid; grep -o 'skynetloc=[^ ]*' /jffs/scripts/firewall-start"</pre></div>
+          </li>
+          <li>
+            <h3>Make sure Skynet is writing its block history</h3>
+            <p>Skynet v9 stores events in <code>history.db</code> only when Packet Logging is on. In Skynet's WebUI (<b>Statistics → Packet Logging</b>) enable it, or from SSH on the router:</p>
+            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s4">Copy</button><pre class="snip" id="s4">sh /jffs/scripts/firewall settings logmode enable
+sh /jffs/scripts/firewall collect</pre></div>
+            <p>Skynet lives in a folder on the USB drive, given by <code>skynetloc=</code> in <code>/jffs/scripts/firewall-start</code> (commonly <code>/tmp/mnt/&lt;USB&gt;/skynet</code>). It must contain <code>history.db</code>, <code>webui/settings.js</code> and <code>lists/</code>. <b>Leave "Skynet folder" blank and ARGUS finds it automatically</b> — set it manually only if the hook is missing.</p>
+          </li>
+          <li>
+            <h3>Point ARGUS at the router</h3>
+            <p>Open the ARGUS dashboard (<code>http://&lt;host&gt;:8099</code>), go to the <b>Setup</b> tab and fill in the <b>Configuration</b> panel above: router address, SSH port, SSH user and key path created by your install (the one-line installer uses <code>/etc/argus/argus_key</code>). Press <b>Test connection</b>. A good result shows the router model, the Skynet folder and green ticks for <code>history.db</code>, <code>settings.js</code>, <code>lists</code> and <code>sqlite3</code>. Then press <b>Save &amp; apply</b>.</p>
+          </li>
+          <li>
+            <h3>Verify</h3>
+            <p>The header should show <b>PROTECTED</b>, the <b>Overview</b> tab should fill within a minute (or after the next snapshot interval), and <b>Setup</b> should show a green Connection, your router model and the Skynet folder.</p>
+          </li>
+        </ol>
+      </div>
+    </div>
+
     <div class="panel sec collapsed" id="panel-dns">
       <div class="head"><h2>DNS filtering</h2><span class="meta">AdGuard Home &amp; Pi-hole live · Diversion coming soon</span></div>
       <div class="inner">
@@ -1593,46 +1634,6 @@ ARGUS_TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12</pre></div>
       </div>
     </div>
 
-    <div class="panel pull-only sec collapsed" id="setup-router-guide">
-      <div class="head"><h2>Router setup — what to configure on the router (SSH method)</h2><span class="meta">do this once on your ASUS router</span></div>
-      <div class="inner about">
-        <ol class="steps">
-          <li>
-            <h3>Requirements</h3>
-            <p>An <b>ASUS router running Asuswrt-Merlin</b> (IPSet 6 or 7) with a writable USB drive and <b>Skynet v9</b> installed — Skynet is the firewall add-on by Adamm00, <code>Adamm00/IPSet_ASUS</code> on GitHub, installed via <code>amtm</code> or its installer. Skynet only runs on Asuswrt-Merlin: it does not support stock AsusWRT, OpenWrt, DD-WRT or other brands. ARGUS needs Skynet's v9 SQLite block history (<code>history.db</code>).</p>
-            <p>Confirm Skynet is current over SSH on the router:</p>
-            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s1">Copy</button><pre class="snip" id="s1">sh /jffs/scripts/firewall version</pre></div>
-          </li>
-          <li>
-            <h3>Enable SSH on the router</h3>
-            <p>Router WebUI → <b>Administration → System</b> → set <b>Enable SSH</b> to <b>LAN only</b> (not "LAN + WAN"), choose the SSH port (default 22). Note the router login name — it is the <b>SSH user</b> you will enter here (often <code>admin</code>).</p>
-          </li>
-          <li>
-            <h3>Authorize ARGUS's SSH key on the router</h3>
-            <p>ARGUS needs a dedicated SSH key. The one-line installer created one at <code>/etc/argus/argus_key</code> and printed its public key; if you installed ARGUS another way, use the key path configured in the Configuration panel above. Show the public key on the ARGUS host:</p>
-            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s2">Copy</button><pre class="snip" id="s2">sudo cat /etc/argus/argus_key.pub</pre></div>
-            <p>Paste that line into Router WebUI → <b>Administration → System → SSH Authentication Key</b>, then Apply.</p>
-            <p>Test it from the ARGUS host before going further (adjust the path if you used a different key):</p>
-            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s3">Copy</button><pre class="snip" id="s3">ssh -i /etc/argus/argus_key -p 22 admin@192.168.1.1 "nvram get productid; grep -o 'skynetloc=[^ ]*' /jffs/scripts/firewall-start"</pre></div>
-          </li>
-          <li>
-            <h3>Make sure Skynet is writing its block history</h3>
-            <p>Skynet v9 stores events in <code>history.db</code> only when Packet Logging is on. In Skynet's WebUI (<b>Statistics → Packet Logging</b>) enable it, or from SSH on the router:</p>
-            <div class="snipwrap"><button class="copybtn" type="button" data-copy="s4">Copy</button><pre class="snip" id="s4">sh /jffs/scripts/firewall settings logmode enable
-sh /jffs/scripts/firewall collect</pre></div>
-            <p>Skynet lives in a folder on the USB drive, given by <code>skynetloc=</code> in <code>/jffs/scripts/firewall-start</code> (commonly <code>/tmp/mnt/&lt;USB&gt;/skynet</code>). It must contain <code>history.db</code>, <code>webui/settings.js</code> and <code>lists/</code>. <b>Leave "Skynet folder" blank and ARGUS finds it automatically</b> — set it manually only if the hook is missing.</p>
-          </li>
-          <li>
-            <h3>Point ARGUS at the router</h3>
-            <p>Open the ARGUS dashboard (<code>http://&lt;host&gt;:8099</code>), go to the <b>Setup</b> tab and fill in the <b>Configuration</b> panel above: router address, SSH port, SSH user and key path created by your install (the one-line installer uses <code>/etc/argus/argus_key</code>). Press <b>Test connection</b>. A good result shows the router model, the Skynet folder and green ticks for <code>history.db</code>, <code>settings.js</code>, <code>lists</code> and <code>sqlite3</code>. Then press <b>Save &amp; apply</b>.</p>
-          </li>
-          <li>
-            <h3>Verify</h3>
-            <p>The header should show <b>PROTECTED</b>, the <b>Overview</b> tab should fill within a minute (or after the next snapshot interval), and <b>Setup</b> should show a green Connection, your router model and the Skynet folder. If not, see the troubleshooting notes below.</p>
-          </li>
-        </ol>
-      </div>
-    </div>
     
   </div>
 
