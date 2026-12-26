@@ -68,6 +68,18 @@
           border-bottom: 1px solid var(--line); padding: 9px 14px; }
   .head h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--head); letter-spacing: .2px; }
   .head .meta { color: var(--muted); font-size: 12px; }
+  /* Setup tab: collapsible sections with green/orange enabled indicator (collapsed by default) */
+  #pane-setup .panel.sec { padding: 0; overflow: hidden; }
+  #pane-setup .panel.sec > .head { cursor: pointer; user-select: none; justify-content: flex-start; padding: 12px 14px; margin: 0; }
+  #pane-setup .panel.sec > .head .meta { margin-left: auto; }
+  #pane-setup .panel.sec > .head:hover { background: var(--btnHover, rgba(148,163,184,.08)); }
+  #pane-setup .panel.sec > .head:focus-visible { outline: 2px solid var(--accentText); outline-offset: -2px; }
+  #pane-setup .panel.sec > .head::after { content: "▾"; color: var(--muted); font-size: 13px; margin-left: 8px; transition: transform .15s ease; flex: 0 0 auto; }
+  #pane-setup .panel.sec.collapsed > .head::after { transform: rotate(-90deg); }
+  #pane-setup .panel.sec.collapsed > :not(.head) { display: none; }
+  .sec-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: 0 0 auto; margin-right: 4px;
+    background: #f59e0b; box-shadow: 0 0 0 3px rgba(245,158,11,.18); }
+  .sec-dot.on { background: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.2); }
 
   /* hero — SKYNET header */
   .hero { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center;
@@ -1114,7 +1126,7 @@
 
   <!-- ============================ SETUP ============================ -->
   <div class="tabpane" id="pane-setup">
-    <div class="panel">
+    <div class="panel sec collapsed" id="setup-connect">
       <div class="head"><h2>Setup — connect ARGUS to your router</h2><span class="meta">current status &amp; configuration</span></div>
       <div class="inner">
         <div class="setup-status">
@@ -1128,7 +1140,7 @@
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel sec collapsed" id="setup-config">
       <div class="head"><h2>Configuration</h2><span class="meta">saved to data/config.json · applied live, no rebuild</span></div>
       <div class="inner">
         <div class="method-pick">
@@ -1181,7 +1193,7 @@
       </div>
     </div>
 
-    <div class="panel" id="panel-dns">
+    <div class="panel sec collapsed" id="panel-dns">
       <div class="head"><h2>DNS filtering</h2><span class="meta">AdGuard Home &amp; Pi-hole live · Diversion coming soon</span></div>
       <div class="inner">
         <div class="ticker" style="margin:0 0 10px">ARGUS polls an existing DNS filter read-only. It never changes filters or block rules. The query log contains browsing history — keep ARGUS on your LAN or private tailnet.</div>
@@ -1221,7 +1233,7 @@
       </div>
     </div>
 
-    <div class="panel" id="panel-crowdsec">
+    <div class="panel sec collapsed" id="panel-crowdsec">
       <div class="head"><h2>CrowdSec LAPI — decisions and event push</h2><span class="meta" id="cs-state">not configured</span></div>
       <div class="inner">
         <div class="ticker" style="margin:0 0 10px">ARGUS reads active CrowdSec decisions from the LAPI using a bouncer API key. Optionally, with a machine login, ARGUS can push repeat inbound-block alerts to the LAPI so CrowdSec's profile creates local decisions. ARGUS never calls bouncers or changes firewall/router rules. Keep the LAPI on your LAN or private tailnet.</div>
@@ -1260,7 +1272,7 @@
       </div>
     </div>
 
-    <div class="panel" id="panel-crowdsec-guide">
+    <div class="panel sec collapsed" id="panel-crowdsec-guide">
       <div class="head"><h2>CrowdSec integration — setup guide</h2><span class="meta">optional · decisions + repeat-alert push</span></div>
       <div class="inner">
         <div class="ticker" style="margin:0 0 10px">CrowdSec is an open-source detection engine. ARGUS reads its active decisions (bouncer key) and can push repeat inbound alerts (machine login) so CrowdSec creates local bans. Install CrowdSec on a LAN host — for example the same box running ARGUS or a small server next to your Caddy reverse proxy.</div>
@@ -1356,7 +1368,7 @@ sh /jffs/scripts/firewall debug genstats</pre></div>
       </div>
     </div>
 
-    <div class="panel" id="panel-mcp">
+    <div class="panel sec collapsed" id="panel-mcp">
       <div class="head"><h2>MCP server — AI access</h2><span class="meta" id="mcp-state">disabled</span></div>
       <div class="inner">
         <div class="ticker">Expose ARGUS data to an AI agent over MCP. Every request needs a bearer token; tokens are hashed, shown once and can be revoked. Keep ARGUS on your LAN or private tailnet. Use a <b>Read + act</b> token only when the agent should acknowledge/tag alerts or save investigation notes.</div>
@@ -1391,7 +1403,7 @@ sh /jffs/scripts/firewall debug genstats</pre></div>
       </div>
     </div>
 
-    <div class="panel" id="panel-auth">
+    <div class="panel sec collapsed" id="panel-auth">
       <div class="head"><h2>Access control</h2><span class="meta" id="auth-state">login off</span></div>
       <div class="inner">
         <div class="ticker" id="auth-demo" hidden>Login protection is disabled in demo mode.</div>
@@ -1428,7 +1440,7 @@ sh /jffs/scripts/firewall debug genstats</pre></div>
       </div>
     </div>
 
-    <div class="panel" id="setup-update">
+    <div class="panel sec collapsed" id="setup-update">
       <div class="head"><h2>Updating? Run this.</h2><span class="meta" id="setup-update-meta">checking version…</span></div>
       <div class="inner">
         <div class="ticker" id="setup-update-note">ARGUS checks GitHub for a newer release every 6 hours. Your data, config and SSH key are kept when you update.</div>
@@ -1442,7 +1454,7 @@ sudo docker compose -f docker/docker-compose.yml up -d --build</pre></div>
       </div>
     </div>
 
-    <div class="panel push-only" id="panel-push">
+    <div class="panel push-only sec collapsed" id="panel-push">
       <div class="head"><h2>Router pushes to ARGUS</h2><span class="meta">no SSH service needed after setup</span></div>
       <div class="inner">
         <div class="setup-status">
@@ -1504,7 +1516,7 @@ sudo docker compose -f docker/docker-compose.yml up -d --build</pre></div>
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel sec collapsed" id="setup-tailscale">
       <div class="head"><h2>Tailscale access</h2><span class="meta">optional · tailnet visibility &amp; access control</span></div>
       <div class="inner">
         <div class="setup-status">
@@ -1526,7 +1538,7 @@ ARGUS_TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12</pre></div>
       </div>
     </div>
 
-    <div class="panel">
+    <div class="panel sec collapsed" id="setup-storage">
       <div class="head"><h2>Storage &amp; cleanup</h2><span class="meta">local SQLite database</span></div>
       <div class="inner">
         <div class="setup-status">
@@ -1577,7 +1589,7 @@ ARGUS_TRUSTED_PROXIES=127.0.0.0/8,172.16.0.0/12</pre></div>
       </div>
     </div>
 
-    <div class="panel pull-only">
+    <div class="panel pull-only sec collapsed" id="setup-router-guide">
       <div class="head"><h2>Router setup — what to configure on the router (SSH method)</h2><span class="meta">do this once on your ASUS router</span></div>
       <div class="inner about">
         <ol class="steps">
@@ -1617,7 +1629,7 @@ sh /jffs/scripts/firewall collect</pre></div>
         </ol>
       </div>
     </div>
-    <div class="panel pull-only">
+    <div class="panel pull-only sec collapsed" id="setup-troubleshoot">
       <div class="head"><h2>Troubleshooting (SSH method)</h2></div>
       <div class="inner about">
         <ul>
@@ -3082,6 +3094,59 @@ function setupMsg(kind, html) {
   el.style.display = "block";
   el.innerHTML = html;
 }
+/* Setup tab: collapsible sections (collapsed by default) with an enabled/not-enabled dot. */
+function initSetupSections() {
+  document.querySelectorAll("#pane-setup .panel.sec").forEach(p => {
+    const head = p.querySelector(":scope > .head");
+    if (!head) return;
+    if (!head.querySelector(".sec-dot")) {
+      const dot = document.createElement("span");
+      dot.className = "sec-dot";
+      head.insertBefore(dot, head.firstChild);
+    }
+    head.setAttribute("role", "button");
+    head.setAttribute("tabindex", "0");
+    head.setAttribute("aria-expanded", p.classList.contains("collapsed") ? "false" : "true");
+    const toggle = () => {
+      const open = p.classList.toggle("collapsed") === false;
+      head.setAttribute("aria-expanded", open ? "true" : "false");
+    };
+    head.addEventListener("click", toggle);
+    head.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(); }
+    });
+  });
+  updateSetupDots();
+}
+function updateSetupDots() {
+  const d = setupData || {};
+  const c = d.config || {};
+  const connOk = !!(d.status && d.status.ok);
+  const csOn = !!(d.crowdsec && d.crowdsec.config && d.crowdsec.config.enabled);
+  const states = {
+    "setup-connect": connOk,
+    "setup-config": connOk,
+    "panel-dns": !!(d.dns && d.dns.config && d.dns.config.enabled),
+    "panel-crowdsec": csOn,
+    "panel-crowdsec-guide": csOn,
+    "panel-mcp": !!(MCP_STATE && MCP_STATE.mcp && MCP_STATE.mcp.enabled),
+    "panel-auth": !!(AUTH_DATA && AUTH_DATA.enabled),
+    "setup-update": true,
+    "panel-push": c.connection_mode === "push",
+    "setup-tailscale": !!((d.guard && d.guard.enabled) || (d.tailnet && d.tailnet.available)),
+    "setup-storage": c.auto_cleanup !== false,
+    "setup-router-guide": connOk,
+    "setup-troubleshoot": connOk,
+  };
+  document.querySelectorAll("#pane-setup .panel.sec").forEach(p => {
+    if (!(p.id in states)) return;
+    const dot = p.querySelector(".head .sec-dot");
+    if (!dot) return;
+    const on = !!states[p.id];
+    dot.classList.toggle("on", on);
+    dot.title = on ? "Enabled" : "Not enabled";
+  });
+}
 function renderSetupStatus() {
   const d = setupData || {};
   const st = d.status || {};
@@ -3117,6 +3182,7 @@ function renderSetupStatus() {
   const k = d.key || {};
   $("st-key").innerHTML = k.exists ? '<span class="badge ok">present</span>' : '<span class="badge bad">missing</span>';
   $("st-key-fp").textContent = k.exists ? "private key configured — details hidden" : "no readable private key at the configured path";
+  updateSetupDots();
 }
 function fmtBytesHuman(n) {
   if (n === null || n === undefined) return "–";
@@ -3126,6 +3192,7 @@ function fmtBytesHuman(n) {
 }
 function renderSetupTailnet() {
   const d = setupData || {}, t = d.tailnet || {}, g = d.guard || t.guard || {}, v = d.viewer || {};
+  updateSetupDots();
   if (!t.available) {
     $("ts-status").innerHTML = '<span class="badge dim">not configured</span>';
     $("ts-status-sub").textContent = t.error || "no router Tailscale feed yet — in PUSH update/re-run the router agent, or use the snapshot/socket fallback below";
@@ -3309,6 +3376,7 @@ async function saveCleanup() {
     if (!d.ok) { showCleanupMsg("err", "✗ " + esc(d.error || "save failed")); return; }
     setupData = d;
     renderStorage();
+    updateSetupDots();
     showCleanupMsg("ok", "✓ Cleanup settings saved. " + ($("cf-autoclean").checked ? ("Auto cleanup deletes records older than " + days + " days once a day.") : "Automatic cleanup is off; records are kept until purged manually."));
   } catch (e) { showCleanupMsg("err", "✗ " + esc(String(e))); }
 }
@@ -3395,6 +3463,7 @@ async function saveConnMode(mode) {
     applyConnMode(d.config.connection_mode);
     renderSetupStatus();
     renderPush();
+    updateSetupDots();
     renderSetupTailnet();
     if (d.viewer) renderViewer(d.viewer);
     if (mode === "push") {
@@ -3467,6 +3536,7 @@ function authMsg(id, kind, html) {
 }
 function renderAuth() {
   const d = AUTH_DATA || {}; const out = $("pill-logout");
+  updateSetupDots();
   if (out) out.hidden = !(d.enabled && d.logged_in);
   if (!$("auth-off") || !$("auth-on")) return;
   if (DEMO_MODE) {
@@ -3790,6 +3860,7 @@ async function dnsSaveSettings() {
     const d = await r.json();
     if (!d.ok) { dnsSetupMsg("err", "✗ " + esc(d.error || "save failed")); return; }
     setupData = Object.assign(setupData || {}, {dns: d.dns});
+    updateSetupDots();
     $("dns-pass").value = "";
     $("dns-pass").placeholder = (d.dns && d.dns.config && d.dns.config.has_password) ? "*".repeat(20) : "not set";
     dnsSetupMsg("ok", "✓ Saved DNS settings. ARGUS will poll the source on the next cycle.");
@@ -3833,6 +3904,7 @@ async function csSaveSettings() {
     const d = await r.json();
     if (!d.ok) { csSetupMsg("err", "✗ " + esc(d.error || "save failed")); return; }
     setupData = Object.assign(setupData || {}, {crowdsec: d.crowdsec});
+    updateSetupDots();
     $("cs-key").value = "";
     $("cs-key").placeholder = (d.crowdsec && d.crowdsec.config && d.crowdsec.config.has_api_key) ? "*".repeat(20) : "not set";
     if ($("cs-machine-pass")) {
@@ -3906,6 +3978,7 @@ function mcpMsg(kind, html) {
 }
 function renderMcp(d) {
   MCP_STATE = d || {};
+  updateSetupDots();
   const m = d.mcp || {};
   if ($("mcp-state")) $("mcp-state").textContent = m.enabled ? "enabled" : "disabled";
   if ($("mcp-endpoint")) $("mcp-endpoint").textContent = location.origin + (m.endpoint || "/mcp");
@@ -4164,6 +4237,7 @@ const tableObserver = new MutationObserver(() => {
 });
 tableObserver.observe(document.body, {childList: true, subtree: true});
 wrapTables();
+initSetupSections();
 loadStateFromHash();
 syncRangeControls();
 loadNewDeviceBadge();

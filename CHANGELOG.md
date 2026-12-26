@@ -6,6 +6,7 @@
 - Protection tab shows push status (on/off, alerts sent, last success or error); `/api/config` exposes push config/status with secrets write-only.
 - New **CrowdSec integration setup guide** on the Setup tab (Docker stack, Caddy collection, bouncer key, machine login, blocklist mirror → Skynet) and a matching Part 4 guide on the public setup page; troubleshooting notes and docs updated.
 - Added tests for push config validation, repeat-source detection (threshold + non-global skip), alert payload shape and cooldown dedupe (suite now 29 tests).
+- Setup tab sections are collapsible (collapsed by default, click the header to expand) with an enabled (green) / not-enabled (orange) indicator dot per section.
 
 ## 1.0.22 - 2026-12-24
 
