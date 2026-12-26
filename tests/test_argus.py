@@ -235,6 +235,20 @@ class CrowdSecUnitTests(unittest.TestCase):
             self.assertTrue(pub["config"]["has_api_key"])
             self.assertNotIn("api_key", pub["config"])
 
+    def test_metrics_version_parsing_and_url_config(self):
+        self.assertEqual(crowdsec_service.normalize_version("v1.8.3-8a7a1774"), "1.8.3")
+        self.assertEqual(crowdsec_service.parse_metrics_version('cs_info{version="v1.8.3-8a7a1774"} 0'), "1.8.3")
+        self.assertEqual(crowdsec_service.parse_metrics_version("no metric here"), "")
+        with tempfile.TemporaryDirectory(prefix="argus-cs-") as tmp:
+            cfg, err = crowdsec_service.save_config(tmp, {"metrics_url": "ftp://bad"})
+            self.assertIsNotNone(err)
+            cfg, err = crowdsec_service.save_config(tmp, {"url": "http://127.0.0.1:8080", "api_key": "k1",
+                                                          "enabled": True,
+                                                          "metrics_url": "http://127.0.0.1:6060/metrics"})
+            self.assertIsNone(err)
+            self.assertEqual(cfg["metrics_url"], "http://127.0.0.1:6060/metrics")
+            self.assertEqual(crowdsec_service.public_state(tmp)["config"]["metrics_url"], "http://127.0.0.1:6060/metrics")
+
     def test_decision_normalization_and_filter(self):
         now = int(time.time())
         row = crowdsec_service._norm_decision({"value": "203.0.113.7", "scope": "Ip", "type": "ban",
@@ -398,6 +412,9 @@ class DemoHttpTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertTrue(cfg.get("crowdsec", {}).get("config", {}).get("enabled"))
         self.assertTrue(cfg.get("crowdsec", {}).get("config", {}).get("has_api_key"))
+        cu = cfg.get("crowdsec_update", {})
+        self.assertTrue(cu.get("enabled"))
+        self.assertEqual(cu.get("installed"), "1.8.3")
 
     def test_crowdsec_feed_is_ndjson(self):
         status, body, _ = self.server.request("GET", "/api/crowdsec/feed?since=0&limit=5")

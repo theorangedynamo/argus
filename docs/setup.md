@@ -571,7 +571,7 @@ ARGUS can display the active decisions from an existing CrowdSec Local API. It r
 2. In ARGUS open **Setup → CrowdSec LAPI**, enter the LAPI URL (for example `http://192.168.1.20:8080`) and the bouncer key, then **Test connection** and **Save CrowdSec settings**.
 3. The key is write-only in the UI and stored in `data/crowdsec.json` (mode `600`). Leave the key blank later to keep the saved one.
 
-The active decisions appear on the **Protection** tab and in **Investigate**; MCP clients can read them with `argus_crowdsec_summary` and `argus_list_crowdsec_decisions`.
+The active decisions appear on the **Protection** tab and in **Investigate**; MCP clients can read them with `argus_crowdsec_summary` and `argus_list_crowdsec_decisions`. Publishing the metrics port (`6060`) lets the **Update** tab show the running CrowdSec version against the latest GitHub release (set **Metrics URL** in Setup → CrowdSec if it is not `http://<lapi-host>:6060/metrics`).
 
 ### Pushing repeat inbound alerts to CrowdSec (optional)
 

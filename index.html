@@ -1247,6 +1247,9 @@
           <div class="fld"><label for="cs-poll">Poll interval (seconds)</label>
             <input id="cs-poll" type="number" min="15" max="3600" placeholder="60">
             <div class="hint">How often ARGUS refreshes the active decisions (15–3600 s).</div></div>
+          <div class="fld"><label for="cs-metrics-url">Metrics URL (version check)</label>
+            <input id="cs-metrics-url" type="text" placeholder="http://192.168.1.20:6060/metrics" autocomplete="off">
+            <div class="hint">Optional. Lets the Update tab read the running CrowdSec version from its Prometheus metrics; leave blank to use the LAPI host on port 6060 (publish <code>6060:6060</code> on the CrowdSec container).</div></div>
           <div class="fld"><label for="cs-enabled">State</label>
             <label class="chkline"><input id="cs-enabled" type="checkbox"> Enable CrowdSec decision polling</label></div>
           <div class="fld"><label for="cs-push-enabled">Event push</label>
@@ -1290,6 +1293,7 @@
       GID: "1000"
     ports:
       - "192.168.1.20:8080:8080"
+      - "192.168.1.20:6060:6060"
     volumes:
       - ./config:/etc/crowdsec
       - ./data:/var/lib/crowdsec/data
@@ -1299,7 +1303,7 @@
   - /logs/access.log
 labels:
   type: caddy</pre></div>
-            <p>Start it with <code>docker compose up -d</code>. CrowdSec loads files from <code>/etc/crowdsec/acquis.yaml</code> and <code>/etc/crowdsec/acquis.d/*.yaml</code>. Keep LAPI on your LAN or private tailnet.</p>
+            <p>Start it with <code>docker compose up -d</code>. Port 6060 is CrowdSec's read-only metrics endpoint; ARGUS reads the running engine version from it for the Update tab (leave the Metrics URL blank to use this default). CrowdSec loads files from <code>/etc/crowdsec/acquis.yaml</code> and <code>/etc/crowdsec/acquis.d/*.yaml</code>. Keep LAPI on your LAN or private tailnet.</p>
           </li>
           <li>
             <h3>Create a read-only bouncer key for ARGUS</h3>
@@ -1799,7 +1803,7 @@ instead of days and shown from any device on your LAN or tailnet.</p>
             </tr>
             <tr>
               <td><b>Software release feeds</b> — GitHub Releases (ARGUS, AdGuard Home), the <a href="https://www.asuswrt-merlin.net/download" target="_blank" rel="noopener noreferrer">Asuswrt-Merlin stable download list</a>, and the Skynet and TAILMON upstream version files.</td>
-              <td><b>Update tab and Notify:</b> tracks current and latest versions for ARGUS, Skynet, TAILMON, Asuswrt-Merlin stable firmware and the enabled DNS source; amber badge on the Update tab when something is out of date; links to each project's release notes or changelog. Includes a <b>Software updates available</b> alert rule that notifies once when any configured product has an update.</td>
+              <td><b>Update tab and Notify:</b> tracks current and latest versions for ARGUS, Skynet, TAILMON, Asuswrt-Merlin stable firmware, the enabled DNS source and CrowdSec (when enabled); amber badge on the Update tab when something is out of date; links to each project's release notes or changelog. Includes a <b>Software updates available</b> alert rule that notifies once when any configured product has an update.</td>
             </tr>
             <tr>
               <td><b><a href="https://pushover.net/" target="_blank" rel="noopener noreferrer">Pushover</a>, <a href="https://ntfy.sh/" target="_blank" rel="noopener noreferrer">ntfy</a>, <a href="https://core.telegram.org/bots" target="_blank" rel="noopener noreferrer">Telegram</a>, SMTP email and webhooks</b> — the outbound notification services ARGUS can send through.</td>
@@ -2381,6 +2385,11 @@ function renderUpdateTab(data) {
     items.push({name: du.name || "AdGuard Home", kind: "DNS filtering", current: du.current || "", latest: du.latest || "",
                 info: du, url: du.url || "https://github.com/AdguardTeam/AdGuardHome/releases", linkLabel: "Release page"});
   }
+  const cu = data.crowdsec_update || {};
+  if (cu.enabled) {
+    items.push({name: cu.name || "CrowdSec", kind: "Detection engine", current: cu.installed || "", latest: cu.latest || "",
+                info: cu, url: cu.url || "https://github.com/crowdsecurity/crowdsec/releases", linkLabel: "Release page"});
+  }
   const upCount = items.filter(it => it.info && it.info.enabled !== false && it.info.update_available).length;
   setUpdateTabDot(upCount > 0);
   const grid = $("upd-grid");
@@ -2390,7 +2399,7 @@ function renderUpdateTab(data) {
   if (meta) meta.textContent = upCount > 0 ? upCount + " update" + (upCount === 1 ? "" : "s") + " available"
     : ((data.config && data.config.update_check === false) ? "Router update checks are off" : "Everything is up to date");
   const foot = $("upd-foot");
-  if (foot) foot.textContent = (data.config && data.config.update_check === false) ? "Router update checks are turned off in Setup." : "ARGUS checks GitHub, the router's add-on versions, Asuswrt-Merlin's stable download list and the enabled DNS source; updates are installed from each project, AMTM or the router's Firmware Upgrade page.";
+  if (foot) foot.textContent = (data.config && data.config.update_check === false) ? "Router update checks are turned off in Setup." : "ARGUS checks GitHub, the router's add-on versions, Asuswrt-Merlin's stable download list, the enabled DNS source and CrowdSec; updates are installed from each project, AMTM or the router's Firmware Upgrade page.";
 }
 function renderArgusUpdate(u) {
   const cur = (u && u.current) || "unknown";
@@ -3755,6 +3764,7 @@ async function loadSetup(force) {
         $("cs-key").value = "";
         $("cs-key").placeholder = csc.has_api_key ? "*".repeat(20) : "not set";
         $("cs-poll").value = csc.poll_interval ?? 60;
+        if ($("cs-metrics-url")) $("cs-metrics-url").value = csc.metrics_url || "";
         $("cs-enabled").checked = !!csc.enabled;
         if ($("cs-push-enabled")) {
           $("cs-push-enabled").checked = !!csc.push_enabled;
@@ -3889,6 +3899,7 @@ function csSetupForm() {
     api_key: $("cs-key").value,
     enabled: $("cs-enabled").checked,
     poll_interval: parseInt($("cs-poll").value, 10) || 60,
+    metrics_url: $("cs-metrics-url") ? $("cs-metrics-url").value.trim() : "",
     push_enabled: $("cs-push-enabled") ? $("cs-push-enabled").checked : false,
     machine_id: $("cs-machine-id") ? $("cs-machine-id").value.trim() : "",
     machine_password: $("cs-machine-pass") ? $("cs-machine-pass").value : "",

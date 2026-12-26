@@ -8,6 +8,7 @@
 - Added tests for push config validation, repeat-source detection (threshold + non-global skip), alert payload shape and cooldown dedupe (suite now 29 tests).
 - Setup tab sections are collapsible (collapsed by default, click the header to expand) with an enabled (green) / not-enabled (orange) indicator dot per section.
 - Setup tab opens with the **Status** section expanded; "Configuration" is renamed **Connect ARGUS to your router**.
+- **Update tab: CrowdSec version check** — when CrowdSec is enabled, ARGUS reads the engine version from its Prometheus metrics (`http://<lapi-host>:6060/metrics`, optional Metrics URL in Setup → CrowdSec) and compares it with the latest CrowdSec GitHub release (6h cache). Adds a CrowdSec card to the Update tab, includes it in the amber update dot and the "Software updates available" alert rule, and exposes `crowdsec_update` in `/api/config`. Setup guide shows the `6060:6060` port.
 
 ## 1.0.22 - 2026-12-24
 

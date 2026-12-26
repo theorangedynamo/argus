@@ -10,6 +10,7 @@ stored in data/crowdsec.json (mode 600). Standard library only.
 import ipaddress
 import json
 import os
+import re
 import sqlite3
 import struct
 import tempfile
@@ -44,6 +45,19 @@ def _cache_path(data_dir):
 
 def _push_state_path(data_dir):
     return os.path.join(data_dir, "crowdsec_push.json")
+
+
+def normalize_version(value):
+    """Normalize a CrowdSec version string: drop a leading v, build hash and suffix."""
+    return str(value or "").strip().lstrip("vV").split("-")[0].split("+")[0]
+
+
+def parse_metrics_version(text):
+    """Extract the CrowdSec engine version from its Prometheus cs_info metric."""
+    m = re.search(r'cs_info\{[^}]*version="([^"]+)"', str(text or ""))
+    if not m:
+        return ""
+    return normalize_version(m.group(1))
 
 
 def _clamp_int(value, default, low, high):
@@ -92,7 +106,7 @@ def _valid_url(url):
 def _default_config():
     """Full config shape with defaults, used when the file is missing or bad."""
     return {
-        "enabled": False, "url": "", "api_key": "", "poll_interval": DEFAULT_POLL,
+        "enabled": False, "url": "", "api_key": "", "poll_interval": DEFAULT_POLL, "metrics_url": "",
         "push_enabled": False, "machine_id": "", "machine_password": "",
         "push_threshold": DEFAULT_PUSH_THRESHOLD, "push_window_s": DEFAULT_PUSH_WINDOW,
         "push_cooldown_s": DEFAULT_PUSH_COOLDOWN,
@@ -110,6 +124,7 @@ def load_config(data_dir):
             "url": str(raw.get("url") or "").strip().rstrip("/"),
             "api_key": str(raw.get("api_key") or ""),
             "poll_interval": max(MIN_POLL, min(MAX_POLL, int(raw.get("poll_interval") or DEFAULT_POLL))),
+            "metrics_url": str(raw.get("metrics_url") or "").strip().rstrip("/"),
             "push_enabled": bool(raw.get("push_enabled")),
             "machine_id": str(raw.get("machine_id") or "").strip()[:200],
             "machine_password": str(raw.get("machine_password") or ""),
@@ -143,6 +158,11 @@ def save_config(data_dir, patch):
         new["url"] = url
     if patch.get("api_key") not in (None, ""):
         new["api_key"] = str(patch.get("api_key"))[:500]
+    if "metrics_url" in patch:
+        murl = str(patch.get("metrics_url") or "").strip().rstrip("/")
+        if murl and not _valid_url(murl):
+            return None, "Metrics URL must be a plain http(s) URL like http://192.168.1.20:6060/metrics"
+        new["metrics_url"] = murl
     if "enabled" in patch:
         new["enabled"] = _bool(patch.get("enabled"))
     if "poll_interval" in patch:
@@ -202,6 +222,7 @@ def public_state(data_dir):
             "url": cfg.get("url") or "",
             "has_api_key": bool(cfg.get("api_key")),
             "poll_interval": cfg.get("poll_interval") or DEFAULT_POLL,
+            "metrics_url": cfg.get("metrics_url") or "",
             "push_enabled": bool(cfg.get("push_enabled")),
             "machine_id": cfg.get("machine_id") or "",
             "has_machine_password": bool(cfg.get("machine_password")),

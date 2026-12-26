@@ -481,7 +481,11 @@ def build(out):
                                     {"name": "crowdsecurity/http-bad-user-agent", "count": 1},
                                     {"name": "crowdsecurity/http-crawl-non_statics", "count": 1}]}
     wjson("crowdsec.json", {"enabled": True, "url": "https://crowdsec.example", "api_key": "demo-crowdsec-key",
-                            "poll_interval": 60})
+                            "poll_interval": 60, "metrics_url": ""})
+    wjson("crowdsec_update.json", {"checked_at": NOW, "ok": True, "installed": "1.8.3", "latest": "1.8.3",
+                                   "url": "https://github.com/crowdsecurity/crowdsec/releases/tag/v1.8.3",
+                                   "latest_date": "2026-12-08T00:00:00Z", "metrics_url": "https://crowdsec.example:6060/metrics",
+                                   "error": None, "update_available": False})
     wjson("crowdsec_cache.json", {"version": 1, "status": {"last_poll": NOW, "last_ok": NOW, "last_error": "", "count": 3},
                                   "summary": cs_summary, "decisions": cs_decisions, "updated_at": NOW})
     wjson("tailscale.json", tailnet)

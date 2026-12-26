@@ -101,6 +101,9 @@ ARGUS_UPDATE_JSON = os.path.join(DATA, "argus_update.json")
 ARGUS_UPDATE_INTERVAL = int(os.environ.get("ARGUS_UPDATE_INTERVAL", str(6 * 3600)))
 ARGUS_UPDATE_CHECK = os.environ.get("ARGUS_UPDATE_CHECK", "1").strip().lower() not in ("0", "false", "no", "off")
 ARGUS_UPDATE_URL = os.environ.get("ARGUS_UPDATE_URL", "https://api.github.com/repos/theorangedynamo/argus/releases/latest")
+CROWDSEC_UPDATE_JSON = os.path.join(DATA, "crowdsec_update.json")
+CROWDSEC_UPDATE_INTERVAL = int(os.environ.get("CROWDSEC_UPDATE_INTERVAL", str(6 * 3600)))
+CROWDSEC_UPDATE_URL = os.environ.get("CROWDSEC_UPDATE_URL", "https://api.github.com/repos/crowdsecurity/crowdsec/releases/latest")
 PUBLIC_BASE_URL = os.environ.get("ARGUS_PUBLIC_URL", "").strip().rstrip("/")
 SKYNET_UPSTREAM_URL = "https://raw.githubusercontent.com/Adamm00/IPSet_ASUS/master/firewall.sh"
 SKYNET_UPDATE_INTERVAL = int(os.environ.get("SKYNET_UPDATE_INTERVAL", "21600"))
@@ -1145,6 +1148,111 @@ def argus_update_info():
     }
 
 
+def read_crowdsec_update():
+    """Read the cached CrowdSec installed-vs-latest comparison."""
+    try:
+        d = json.load(open(CROWDSEC_UPDATE_JSON))
+        return d if isinstance(d, dict) else None
+    except Exception:
+        return None
+
+
+def crowdsec_metrics_url(cs_cfg=None):
+    """Metrics endpoint for the CrowdSec engine version (explicit url or LAPI host:6060)."""
+    cs = cs_cfg if isinstance(cs_cfg, dict) else crowdsec_service.load_config(DATA)
+    if cs.get("metrics_url"):
+        return cs["metrics_url"]
+    url = str(cs.get("url") or "")
+    if not url:
+        return ""
+    try:
+        p = urllib.parse.urlsplit(url)
+        if not p.hostname:
+            return ""
+        scheme = p.scheme or "http"
+        return "%s://%s:6060/metrics" % (scheme, p.hostname)
+    except Exception:
+        return ""
+
+
+def fetch_crowdsec_installed(metrics_url):
+    """Read cs_info{version=...} from the CrowdSec Prometheus metrics endpoint."""
+    if not metrics_url:
+        raise ValueError("CrowdSec metrics URL is not configured")
+    req = urllib.request.Request(metrics_url, headers={
+        "User-Agent": "ARGUS/" + APP_VERSION, "Accept": "text/plain"})
+    with urllib.request.urlopen(req, timeout=10) as r:
+        txt = r.read(262144).decode("utf-8", "replace")
+    ver = crowdsec_service.parse_metrics_version(txt)
+    if not ver:
+        raise ValueError("cs_info version not found in CrowdSec metrics — is the metrics port published?")
+    return ver
+
+
+def fetch_crowdsec_latest():
+    """Fetch the latest CrowdSec engine release tag from GitHub."""
+    req = urllib.request.Request(CROWDSEC_UPDATE_URL, headers={
+        "User-Agent": "ARGUS/" + APP_VERSION, "Accept": "application/vnd.github+json"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = json.loads(r.read(65536).decode("utf-8", "replace"))
+    tag = crowdsec_service.normalize_version(data.get("tag_name"))
+    if not tag:
+        raise ValueError("no release tag_name in GitHub response")
+    return tag, str(data.get("html_url") or ""), str(data.get("published_at") or "")
+
+
+def maybe_crowdsec_update_check(force=False, now=None):
+    """Compare the running CrowdSec container version with the latest GitHub release (6h cache)."""
+    if not cfg().get("update_check") or DEMO:
+        return read_crowdsec_update()
+    cs = crowdsec_service.load_config(DATA)
+    if not (cs.get("enabled") and cs.get("url")):
+        return read_crowdsec_update()
+    now = int(now or time.time())
+    murl = crowdsec_metrics_url(cs)
+    prev = read_crowdsec_update()
+    if (not force and prev and prev.get("checked_at") and prev.get("metrics_url") == murl
+            and prev.get("installed")):
+        retry = 900 if prev.get("ok") is False else CROWDSEC_UPDATE_INTERVAL
+        if now - int(prev.get("checked_at") or 0) < retry:
+            return prev
+    try:
+        installed = fetch_crowdsec_installed(murl)
+        latest, url, published = fetch_crowdsec_latest()
+        res = {"checked_at": now, "ok": True, "installed": installed, "latest": latest,
+               "url": url, "latest_date": published, "metrics_url": murl, "error": None,
+               "update_available": bool(installed and latest and _ver_tuple(latest) > _ver_tuple(installed))}
+    except Exception as e:
+        res = dict(prev or {"installed": "", "latest": "", "update_available": False, "metrics_url": murl})
+        res.update({"checked_at": now, "ok": False, "error": str(e)[:200], "metrics_url": murl})
+    try:
+        atomic_write(CROWDSEC_UPDATE_JSON, json.dumps(res).encode())
+    except Exception:
+        pass
+    return res
+
+
+def crowdsec_update_info():
+    """Status shape for the Update tab's CrowdSec row (only when CrowdSec is enabled)."""
+    cs = crowdsec_service.load_config(DATA)
+    if not (cfg().get("update_check") and cs.get("enabled") and cs.get("url")):
+        return {"enabled": False, "id": "crowdsec", "name": "CrowdSec"}
+    res = read_crowdsec_update() or {}
+    installed = str(res.get("installed") or "")
+    latest = str(res.get("latest") or "")
+    url = res.get("url") or ("https://github.com/crowdsecurity/crowdsec/releases/tag/v" + latest
+                             if latest else "https://github.com/crowdsecurity/crowdsec/releases")
+    return {
+        "enabled": True, "id": "crowdsec", "name": "CrowdSec",
+        "installed": installed, "latest": latest,
+        "update_available": bool(installed and latest and _ver_tuple(latest) > _ver_tuple(installed)),
+        "checked_at": res.get("checked_at"), "ok": res.get("ok"), "error": res.get("error"),
+        "interval": CROWDSEC_UPDATE_INTERVAL,
+        "source": "github.com/crowdsecurity/crowdsec",
+        "url": url, "metrics_url": res.get("metrics_url") or crowdsec_metrics_url(cs),
+    }
+
+
 # ---------------------------------------------------------------- router extras (AiProtection, syslog, clients, DPI apps)
 AI_DB = "/jffs/.sys/AiProtectionMonitor/AiProtectionMonitor.db"
 TRAFFIC_DB = "/jffs/.sys/TrafficAnalyzer/TrafficAnalyzer.db"
@@ -1962,6 +2070,7 @@ def config_payload():
             "router_history": router_history_info(), "shodan": shodan_info(), "skynet_update": skynet_update_info(), "tailmon_update": tailmon_update_info(), "merlin_update": merlin_update_info(),
             "dns": dns_service.public_state(DATA), "dns_update": dns_service.project_update_info(DATA),
             "crowdsec": crowdsec_service.public_state(DATA),
+            "crowdsec_update": crowdsec_update_info(),
             "argus_version": APP_VERSION, "argus_update": argus_update_info(),
             "tailnet": tailnet_summary(), "guard": tailnet_guard_info()}
 
@@ -3160,7 +3269,7 @@ RULE_DEFS = [
      "desc": "The update check found a newer Skynet version than the router reports.",
      "severity": "warning", "cooldown_min": 10080, "enabled": False, "params": []},
     {"id": "software_updates", "label": "Software updates available",
-     "desc": "Any configured software product reports a newer version: ARGUS, Skynet, TAILMON, Asuswrt-Merlin or the enabled DNS source.",
+     "desc": "Any configured software product reports a newer version: ARGUS, Skynet, TAILMON, Asuswrt-Merlin, the enabled DNS source or CrowdSec.",
      "severity": "warning", "cooldown_min": 10080, "enabled": False, "params": []},
     {"id": "feed_unhealthy", "label": "Skynet feed unhealthy",
      "desc": "A Skynet feed or country zone is failed or serving from a cached source.",
@@ -3937,6 +4046,10 @@ def evaluate_alerts(now=None):
             if du.get("enabled") and du.get("update_available") and du.get("latest"):
                 products.append({"id": du.get("id") or "dns", "name": du.get("name") or "DNS filtering",
                                  "current": du.get("current") or "", "latest": du.get("latest"), "url": du.get("url") or ""})
+            cu = crowdsec_update_info()
+            if cu.get("enabled") and cu.get("update_available") and cu.get("latest"):
+                products.append({"id": "crowdsec", "name": "CrowdSec", "current": cu.get("installed") or "",
+                                 "latest": cu.get("latest"), "url": cu.get("url") or ""})
             if products:
                 key = ",".join("%s:%s" % (p["id"], p["latest"]) for p in products)
                 bits = ["%s %s → %s" % (p["name"], p["current"] or "?", p["latest"]) for p in products]
@@ -4082,6 +4195,7 @@ def collect_loop():
                 maybe_skynet_update_check()
                 maybe_tailmon_update_check()
                 maybe_merlin_update_check()
+                maybe_crowdsec_update_check()
             except Exception:
                 pass
             try:
@@ -4167,6 +4281,7 @@ def collect_loop():
             maybe_skynet_update_check()
             maybe_tailmon_update_check()
             maybe_merlin_update_check()
+            maybe_crowdsec_update_check()
         except Exception:
             pass
         try:
@@ -5331,7 +5446,8 @@ def _mcp_tool_updates(args, token):
     return {"generated_at": int(time.time()),
             "products": {"argus": clean(argus_update_info()), "skynet": clean(skynet_update_info()),
                          "tailmon": clean(tailmon_update_info()), "merlin": clean(merlin_update_info()),
-                         "dns": clean(dns_service.project_update_info(DATA))}}
+                         "dns": clean(dns_service.project_update_info(DATA)),
+                         "crowdsec": clean(crowdsec_update_info())}}
 
 
 def _mcp_alert_ack_row(con, alert_id, token_label):
@@ -6724,6 +6840,7 @@ if __name__ == "__main__":
         threading.Thread(target=maybe_skynet_update_check, daemon=True).start()
         threading.Thread(target=maybe_tailmon_update_check, daemon=True).start()
         threading.Thread(target=maybe_merlin_update_check, daemon=True).start()
+        threading.Thread(target=maybe_crowdsec_update_check, daemon=True).start()
     if not DEMO:
         threading.Thread(target=dns_service.poll_loop, args=(DATA,), daemon=True).start()
         threading.Thread(target=crowdsec_service.poll_loop, args=(DATA,), daemon=True).start()
