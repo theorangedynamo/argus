@@ -1633,20 +1633,7 @@ sh /jffs/scripts/firewall collect</pre></div>
         </ol>
       </div>
     </div>
-    <div class="panel pull-only sec collapsed" id="setup-troubleshoot">
-      <div class="head"><h2>Troubleshooting (SSH method)</h2></div>
-      <div class="inner about">
-        <ul>
-          <li><b>Connection refused / timed out</b> — SSH is disabled on the router, set to LAN+WAN only, or the wrong port/address. Enable it: Administration → System → Enable SSH = LAN only.</li>
-          <li><b>Permission denied (publickey)</b> — the wrong SSH user, the public key is not saved in <i>SSH Authentication Key</i>, the private key path is wrong, or the key is passphrase-protected (use an unencrypted key) / not mode 600.</li>
-          <li><b>history.db not found</b> — Skynet is older than v9 or Packet Logging is off. Update Skynet (<code>firewall update</code>) and enable Packet Logging, then <code>firewall collect</code>.</li>
-          <li><b>Skynet folder not found</b> — the USB drive is not mounted or Skynet sits under another label. Run <code>grep skynetloc= /jffs/scripts/firewall-start</code> on the router and enter the folder here.</li>
-          <li><b>sqlite3 not found</b> — the router firmware lacks Skynet v9's native SQLite support; update Asuswrt-Merlin and Skynet.</li>
-          <li><b>Nothing updates</b> — check the Connection card above (it mirrors <code>data/status.json</code>), then service logs: <code>journalctl -u argus</code>.</li>
-          <li><b>Other routers</b> — not supported. Skynet itself requires ASUS hardware with Asuswrt-Merlin (IPSet 6/7, USB storage, SSH); ARGUS is tightly coupled to Skynet's files (<code>history.db</code>, <code>webui/settings.js</code>, <code>lists/</code>) and the router's <code>nvram</code>.</li>
-        </ul>
-      </div>
-    </div>
+    
   </div>
 
   <!-- ============================ NOTIFY ============================ -->
@@ -3145,7 +3132,6 @@ function updateSetupDots() {
     "setup-tailscale": !!((d.guard && d.guard.enabled) || (d.tailnet && d.tailnet.available)),
     "setup-storage": c.auto_cleanup !== false,
     "setup-router-guide": connOk,
-    "setup-troubleshoot": connOk,
   };
   document.querySelectorAll("#pane-setup .panel.sec").forEach(p => {
     if (!(p.id in states)) return;
